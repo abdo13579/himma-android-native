@@ -3,6 +3,7 @@ package com.himma.app.core.backup
 import android.content.Context
 import com.himma.app.core.database.ExerciseRepository
 import com.himma.app.core.database.HimmaDatabase
+import com.himma.app.core.database.dao.AiChatDao
 import com.himma.app.core.database.dao.AnalyticsDao
 import com.himma.app.core.database.dao.ExerciseDao
 import com.himma.app.core.database.dao.RoutineDao
@@ -38,6 +39,7 @@ class LocalBackupRepositoryTest {
     private lateinit var weeklyScheduleDao: WeeklyScheduleDao
     private lateinit var workoutDao: WorkoutDao
     private lateinit var analyticsDao: AnalyticsDao
+    private lateinit var aiChatDao: AiChatDao
     private lateinit var exerciseRepository: ExerciseRepository
     private lateinit var prefsRepository: FakeUserPreferencesRepository
     private lateinit var repository: LocalBackupRepository
@@ -52,8 +54,12 @@ class LocalBackupRepositoryTest {
         weeklyScheduleDao = Mockito.mock(WeeklyScheduleDao::class.java)
         workoutDao = Mockito.mock(WorkoutDao::class.java)
         analyticsDao = Mockito.mock(AnalyticsDao::class.java)
+        aiChatDao = Mockito.mock(AiChatDao::class.java)
         exerciseRepository = Mockito.mock(ExerciseRepository::class.java)
         prefsRepository = FakeUserPreferencesRepository()
+        kotlinx.coroutines.runBlocking {
+            Mockito.`when`(exerciseDao.getSeedExerciseIdsOnce()).thenReturn(emptyList())
+        }
 
         repository = LocalBackupRepository(
             context = context,
@@ -64,6 +70,7 @@ class LocalBackupRepositoryTest {
             weeklyScheduleDao = weeklyScheduleDao,
             workoutDao = workoutDao,
             analyticsDao = analyticsDao,
+            aiChatDao = aiChatDao,
             exerciseRepository = exerciseRepository,
             preferencesRepository = prefsRepository,
         )
@@ -161,6 +168,8 @@ class LocalBackupRepositoryTest {
     @Test
     fun `applyMergeRestore resolves weeklySchedule by updatedAt and keeps better PR`() = runTest {
         Mockito.`when`(exerciseDao.getCustomExercisesOnce()).thenReturn(emptyList())
+        Mockito.`when`(aiChatDao.getAllConversationsOnce()).thenReturn(emptyList())
+        Mockito.`when`(aiChatDao.getAllMessagesOnce()).thenReturn(emptyList())
         Mockito.`when`(exerciseDao.getAllExerciseIdsOnce()).thenReturn(listOf("bench-press"))
         Mockito.`when`(routineDao.getAllRoutinesOnce()).thenReturn(
             listOf(
@@ -265,4 +274,55 @@ class LocalBackupRepositoryTest {
             ),
         )
     }
+
+    @Test
+    fun `applyReplaceRestore and applyMergeRestore skip customExercises colliding with built-in seed IDs`() = runTest {
+        Mockito.`when`(exerciseDao.getSeedExerciseIdsOnce()).thenReturn(listOf("bench-press"))
+        Mockito.`when`(exerciseDao.getCustomExercisesOnce()).thenReturn(emptyList())
+        Mockito.`when`(exerciseDao.getAllExerciseIdsOnce()).thenReturn(listOf("bench-press", "custom_ok"))
+        Mockito.`when`(routineDao.getAllRoutinesOnce()).thenReturn(emptyList())
+        Mockito.`when`(weeklyScheduleDao.getAllOnce()).thenReturn(emptyList())
+        Mockito.`when`(workoutDao.getAllWorkoutsOnce()).thenReturn(emptyList())
+        Mockito.`when`(analyticsDao.getAllPersonalRecordsOnce()).thenReturn(emptyList())
+        Mockito.`when`(analyticsDao.getAllBodyWeightsOnce()).thenReturn(emptyList())
+        Mockito.`when`(aiChatDao.getAllConversationsOnce()).thenReturn(emptyList())
+        Mockito.`when`(aiChatDao.getAllMessagesOnce()).thenReturn(emptyList())
+
+        val doc = HimmaBackupDocument(
+            customExercises = listOf(
+                BackupExercise(
+                    id = "bench-press",
+                    nameEn = "Hijacked Seed",
+                    nameAr = "تمرين مزيف",
+                    primaryMuscle = "CHEST",
+                    equipment = "BARBELL",
+                    isDeleted = true,
+                    updatedAt = 9999L,
+                ),
+                BackupExercise(
+                    id = "custom_ok",
+                    nameEn = "Custom Fly",
+                    nameAr = "تفتيح مخصص",
+                    primaryMuscle = "CHEST",
+                    equipment = "DUMBBELL",
+                    updatedAt = 500L,
+                ),
+            ),
+        )
+
+        repository.applyReplaceRestore(doc)
+        repository.applyMergeRestore(doc)
+
+        @Suppress("UNCHECKED_CAST")
+        val captor = org.mockito.ArgumentCaptor.forClass(List::class.java)
+            as org.mockito.ArgumentCaptor<List<ExerciseEntity>>
+        Mockito.verify(exerciseDao, Mockito.times(2)).upsertAll(captureArg(captor))
+        assertEquals(2, captor.allValues.size)
+        captor.allValues.forEach { list ->
+            assertEquals(1, list.size)
+            assertEquals("custom_ok", list.first().id)
+        }
+    }
+
+    private fun <T> captureArg(captor: org.mockito.ArgumentCaptor<T>): T = captor.capture()
 }

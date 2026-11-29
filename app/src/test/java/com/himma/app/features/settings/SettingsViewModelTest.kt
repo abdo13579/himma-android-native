@@ -36,6 +36,10 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import com.himma.app.core.ai.AiApiClient
+import com.himma.app.core.ai.AiCryptoStorage
+import kotlinx.coroutines.flow.flowOf
+import org.mockito.Mockito
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -55,6 +59,8 @@ class SettingsViewModelTest {
     private lateinit var fakeScheduler: FakeAutoBackupScheduler
     private lateinit var fakeUpdateRepo: FakeAppUpdateRepository
     private lateinit var fakeUpdateInstaller: FakeUpdateInstaller
+    private lateinit var mockCryptoStorage: AiCryptoStorage
+    private lateinit var aiApiClient: AiApiClient
 
     @Before
     fun setup() {
@@ -65,6 +71,10 @@ class SettingsViewModelTest {
         fakeScheduler = FakeAutoBackupScheduler()
         fakeUpdateRepo = FakeAppUpdateRepository()
         fakeUpdateInstaller = FakeUpdateInstaller()
+        mockCryptoStorage = Mockito.mock(AiCryptoStorage::class.java).also {
+            Mockito.`when`(it.hasApiKeyFlow).thenReturn(flowOf(false))
+        }
+        aiApiClient = AiApiClient()
     }
 
     @After
@@ -81,6 +91,8 @@ class SettingsViewModelTest {
             fakeScheduler,
             fakeUpdateRepo,
             fakeUpdateInstaller,
+            mockCryptoStorage,
+            aiApiClient,
         )
         val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect()
@@ -125,6 +137,8 @@ class SettingsViewModelTest {
             fakeScheduler,
             fakeUpdateRepo,
             fakeUpdateInstaller,
+            mockCryptoStorage,
+            aiApiClient,
         )
         val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect()
@@ -173,6 +187,8 @@ class SettingsViewModelTest {
             fakeScheduler,
             fakeUpdateRepo,
             fakeUpdateInstaller,
+            mockCryptoStorage,
+            aiApiClient,
         )
         val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect()
@@ -203,6 +219,8 @@ class SettingsViewModelTest {
             fakeScheduler,
             fakeUpdateRepo,
             fakeUpdateInstaller,
+            mockCryptoStorage,
+            aiApiClient,
         )
         val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect()
@@ -253,6 +271,8 @@ class SettingsViewModelTest {
             fakeScheduler,
             fakeUpdateRepo,
             fakeUpdateInstaller,
+            mockCryptoStorage,
+            aiApiClient,
         )
 
         advanceUntilIdle()

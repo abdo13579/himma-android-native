@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -15,8 +17,8 @@ android {
         applicationId = "com.himma.fitness"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.4.1"
+        versionCode = 12
+        versionName = "1.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -38,13 +40,21 @@ android {
     signingConfigs {
         create("release") {
             val keystoreFile = rootProject.file("himma-release.jks")
-            if (keystoreFile.exists()) {
+            val propsFile = rootProject.file("keystore.properties")
+            val props = Properties().apply {
+                if (propsFile.exists()) {
+                    propsFile.inputStream().use { load(it) }
+                }
+            }
+            val envStorePass = System.getenv("KEYSTORE_PASSWORD") ?: props.getProperty("KEYSTORE_PASSWORD")
+            val envAlias = System.getenv("KEY_ALIAS") ?: props.getProperty("KEY_ALIAS")
+            val envKeyPass = System.getenv("KEY_PASSWORD") ?: props.getProperty("KEY_PASSWORD")
+
+            if (keystoreFile.exists() && !envStorePass.isNullOrBlank() && !envAlias.isNullOrBlank() && !envKeyPass.isNullOrBlank()) {
                 storeFile = keystoreFile
-                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "himma123456"
-                keyAlias = System.getenv("KEY_ALIAS") ?: "himma-release"
-                keyPassword = System.getenv("KEY_PASSWORD") ?: "himma123456"
-            } else {
-                initWith(getByName("debug"))
+                storePassword = envStorePass
+                keyAlias = envAlias
+                keyPassword = envKeyPass
             }
         }
     }
@@ -52,7 +62,10 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("release")
+            val releaseSigning = signingConfigs.getByName("release")
+            if (releaseSigning.storeFile != null) {
+                signingConfig = releaseSigning
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

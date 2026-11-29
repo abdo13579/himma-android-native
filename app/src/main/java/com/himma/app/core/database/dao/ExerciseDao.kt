@@ -114,6 +114,9 @@ interface ExerciseDao {
     @Query("SELECT id FROM exercises")
     suspend fun getAllExerciseIdsOnce(): List<String>
 
+    @Query("SELECT id FROM exercises WHERE is_custom = 0")
+    suspend fun getSeedExerciseIdsOnce(): List<String>
+
     @Query("DELETE FROM exercises WHERE is_custom = 1")
     suspend fun deleteAllCustomExercises()
 

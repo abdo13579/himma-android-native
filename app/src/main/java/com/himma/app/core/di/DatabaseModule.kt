@@ -15,6 +15,7 @@ import com.himma.app.core.database.RoutineRepository
 import com.himma.app.core.database.UserProfileRepository
 import com.himma.app.core.database.WeeklyScheduleRepository
 import com.himma.app.core.database.WorkoutRepository
+import com.himma.app.core.database.dao.AiChatDao
 import com.himma.app.core.database.dao.AnalyticsDao
 import com.himma.app.core.database.dao.ExerciseDao
 import com.himma.app.core.database.dao.RoutineDao
@@ -113,6 +114,11 @@ abstract class DatabaseModule {
         @Provides
         fun provideWeeklyScheduleDao(database: HimmaDatabase): WeeklyScheduleDao {
             return database.weeklyScheduleDao()
+        }
+
+        @Provides
+        fun provideAiChatDao(database: HimmaDatabase): AiChatDao {
+            return database.aiChatDao()
         }
     }
 }

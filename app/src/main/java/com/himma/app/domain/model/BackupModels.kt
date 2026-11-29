@@ -15,6 +15,7 @@ data class CustomExportOptions(
     val exportPreferences: Boolean = true,
     val exportWorkouts: Boolean = true,
     val exportProfileAndStats: Boolean = true,
+    val exportAiChat: Boolean = true,
 ) {
     val isAnySelected: Boolean
         get() = exportRoutines ||
@@ -22,7 +23,8 @@ data class CustomExportOptions(
             exportCustomExercises ||
             exportPreferences ||
             exportWorkouts ||
-            exportProfileAndStats
+            exportProfileAndStats ||
+            exportAiChat
 }
 
 enum class BackupValidationError {
@@ -54,6 +56,8 @@ data class HimmaBackupDocument(
     val workoutSets: List<BackupWorkoutSet> = emptyList(),
     val personalRecords: List<BackupPersonalRecord> = emptyList(),
     val bodyWeights: List<BackupBodyWeight> = emptyList(),
+    val aiConversations: List<BackupAiConversation> = emptyList(),
+    val aiChatMessages: List<BackupAiChatMessage> = emptyList(),
 ) {
     companion object {
         const val FORMAT_ID = "himma-backup"
@@ -181,6 +185,25 @@ data class BackupBodyWeight(
     val recordedAt: Long,
 )
 
+@Serializable
+data class BackupAiConversation(
+    val id: String,
+    val title: String,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L,
+)
+
+@Serializable
+data class BackupAiChatMessage(
+    val id: String,
+    val conversationId: String = "default_conv",
+    val role: String,
+    val content: String,
+    val actionsSummaryJson: String = "[]",
+    val isError: Boolean = false,
+    val createdAt: Long = 0L,
+)
+
 data class BackupPreview(
     val exportedAt: Long,
     val appVersion: String,
@@ -191,6 +214,7 @@ data class BackupPreview(
     val workoutCount: Int,
     val setCount: Int,
     val weeklyScheduleCount: Int = 0,
+    val aiChatMessageCount: Int = 0,
 )
 
 data class RestoreSummary(
@@ -201,4 +225,5 @@ data class RestoreSummary(
     val restoredSets: Int,
     val skippedMissingExercises: Int = 0,
     val restoredScheduleDays: Int = 0,
+    val restoredAiChatMessages: Int = 0,
 )

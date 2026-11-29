@@ -4,12 +4,15 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.himma.app.core.database.dao.AiChatDao
 import com.himma.app.core.database.dao.AnalyticsDao
 import com.himma.app.core.database.dao.ExerciseDao
 import com.himma.app.core.database.dao.RoutineDao
 import com.himma.app.core.database.dao.UserProfileDao
 import com.himma.app.core.database.dao.WeeklyScheduleDao
 import com.himma.app.core.database.dao.WorkoutDao
+import com.himma.app.core.database.entity.AiChatMessageEntity
+import com.himma.app.core.database.entity.AiConversationEntity
 import com.himma.app.core.database.entity.BodyWeightEntity
 import com.himma.app.core.database.entity.ExerciseEntity
 import com.himma.app.core.database.entity.PersonalRecordEntity
@@ -31,6 +34,8 @@ import com.himma.app.core.database.entity.WorkoutSetEntity
         PersonalRecordEntity::class,
         BodyWeightEntity::class,
         WeeklyScheduleEntity::class,
+        AiChatMessageEntity::class,
+        AiConversationEntity::class,
     ],
     version = HimmaDatabase.DATABASE_VERSION,
     exportSchema = true,
@@ -42,10 +47,11 @@ abstract class HimmaDatabase : RoomDatabase() {
     abstract fun workoutDao(): WorkoutDao
     abstract fun analyticsDao(): AnalyticsDao
     abstract fun weeklyScheduleDao(): WeeklyScheduleDao
+    abstract fun aiChatDao(): AiChatDao
 
     companion object {
         const val DATABASE_NAME = "himma.db"
-        const val DATABASE_VERSION = 11
+        const val DATABASE_VERSION = 13
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -307,6 +313,60 @@ abstract class HimmaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ai_chat_messages` (
+                        `id` TEXT NOT NULL,
+                        `role` TEXT NOT NULL,
+                        `content` TEXT NOT NULL,
+                        `actions_summary_json` TEXT NOT NULL DEFAULT '[]',
+                        `is_error` INTEGER NOT NULL DEFAULT 0,
+                        `created_at` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_ai_chat_messages_created_at` ON `ai_chat_messages` (`created_at`)",
+                )
+            }
+        }
+
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ai_conversations` (
+                        `id` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `created_at` INTEGER NOT NULL,
+                        `updated_at` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_ai_conversations_updated_at` ON `ai_conversations` (`updated_at`)",
+                )
+                db.execSQL(
+                    "ALTER TABLE `ai_chat_messages` ADD COLUMN `conversation_id` TEXT NOT NULL DEFAULT 'default_conv'",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_ai_chat_messages_conversation_id` ON `ai_chat_messages` (`conversation_id`)",
+                )
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO `ai_conversations` (`id`, `title`, `created_at`, `updated_at`)
+                    SELECT 'default_conv', COALESCE(SUBSTR(MIN(`content`), 1, 40), 'Chat'), MIN(`created_at`), MAX(`created_at`)
+                    FROM `ai_chat_messages`
+                    HAVING COUNT(*) > 0
+                    """.trimIndent(),
+                )
+            }
+        }
+
         /**
          * Explicit migrations array; new specs append versioned migrations here
          * to guarantee zero data loss across updates.
@@ -322,6 +382,8 @@ abstract class HimmaDatabase : RoomDatabase() {
             MIGRATION_8_9,
             MIGRATION_9_10,
             MIGRATION_10_11,
+            MIGRATION_11_12,
+            MIGRATION_12_13,
         )
     }
 }

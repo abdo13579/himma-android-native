@@ -148,6 +148,22 @@ class FakeUserPreferencesRepository : UserPreferencesRepository {
         state.value = state.value.copy(seedCatalogVersion = version)
     }
 
+    override suspend fun setAiProvider(provider: com.himma.app.domain.model.AiProvider) {
+        state.value = state.value.copy(aiProvider = provider, aiModelName = provider.defaultModel)
+    }
+
+    override suspend fun setAiModelName(modelName: String) {
+        state.value = state.value.copy(aiModelName = modelName)
+    }
+
+    override suspend fun setAiCustomBaseUrl(baseUrl: String) {
+        state.value = state.value.copy(aiCustomBaseUrl = baseUrl)
+    }
+
+    override suspend fun setAiPermissions(permissions: com.himma.app.domain.model.AiPermissions) {
+        state.value = state.value.copy(aiPermissions = permissions)
+    }
+
     override suspend fun restorePreferences(
         language: AppLanguage,
         weightUnit: WeightUnit,

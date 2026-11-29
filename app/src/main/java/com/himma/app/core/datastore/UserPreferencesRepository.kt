@@ -8,6 +8,8 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.himma.app.domain.model.AiPermissions
+import com.himma.app.domain.model.AiProvider
 import com.himma.app.domain.model.AppLanguage
 import com.himma.app.domain.model.ThemeMode
 import com.himma.app.domain.model.WeekScheduleHelper
@@ -41,6 +43,10 @@ interface UserPreferencesRepository {
     suspend fun setAnimationsEnabled(enabled: Boolean)
     suspend fun setWeekStartDay(dayOfWeek: DayOfWeek)
     suspend fun setSeedCatalogVersion(version: Int)
+    suspend fun setAiProvider(provider: AiProvider)
+    suspend fun setAiModelName(modelName: String)
+    suspend fun setAiCustomBaseUrl(baseUrl: String)
+    suspend fun setAiPermissions(permissions: AiPermissions)
     suspend fun restorePreferences(
         language: AppLanguage,
         weightUnit: WeightUnit,
@@ -69,6 +75,13 @@ class DataStoreUserPreferencesRepository @Inject constructor(
         val ANIMATIONS_ENABLED = booleanPreferencesKey("animations_enabled")
         val WEEK_START_DAY = stringPreferencesKey("week_start_day")
         val SEED_CATALOG_VERSION = intPreferencesKey("seed_catalog_version")
+        val AI_PROVIDER = stringPreferencesKey("ai_provider")
+        val AI_MODEL_NAME = stringPreferencesKey("ai_model_name")
+        val AI_CUSTOM_BASE_URL = stringPreferencesKey("ai_custom_base_url")
+        val AI_ALLOW_READ = booleanPreferencesKey("ai_allow_read")
+        val AI_ALLOW_CREATE = booleanPreferencesKey("ai_allow_create")
+        val AI_ALLOW_EDIT = booleanPreferencesKey("ai_allow_edit")
+        val AI_ALLOW_DELETE = booleanPreferencesKey("ai_allow_delete")
     }
 
     override val preferences: Flow<UserPreferences> = dataStore.data
@@ -94,6 +107,16 @@ class DataStoreUserPreferencesRepository @Inject constructor(
                 animationsEnabled = prefs[Keys.ANIMATIONS_ENABLED] ?: true,
                 weekStartDay = WeekScheduleHelper.dayFromNameOrDefault(prefs[Keys.WEEK_START_DAY]),
                 seedCatalogVersion = prefs[Keys.SEED_CATALOG_VERSION] ?: 0,
+                aiProvider = AiProvider.fromKey(prefs[Keys.AI_PROVIDER]),
+                aiModelName = prefs[Keys.AI_MODEL_NAME]?.takeIf { it.isNotBlank() }
+                    ?: AiProvider.fromKey(prefs[Keys.AI_PROVIDER]).defaultModel,
+                aiCustomBaseUrl = prefs[Keys.AI_CUSTOM_BASE_URL].orEmpty(),
+                aiPermissions = AiPermissions(
+                    allowReadWorkoutData = prefs[Keys.AI_ALLOW_READ] ?: true,
+                    allowCreate = prefs[Keys.AI_ALLOW_CREATE] ?: true,
+                    allowEdit = prefs[Keys.AI_ALLOW_EDIT] ?: true,
+                    allowDelete = prefs[Keys.AI_ALLOW_DELETE] ?: false,
+                ),
             )
         }
 
@@ -162,6 +185,30 @@ class DataStoreUserPreferencesRepository @Inject constructor(
 
     override suspend fun setSeedCatalogVersion(version: Int) {
         dataStore.edit { it[Keys.SEED_CATALOG_VERSION] = version }
+    }
+
+    override suspend fun setAiProvider(provider: AiProvider) {
+        dataStore.edit { prefs ->
+            prefs[Keys.AI_PROVIDER] = provider.key
+            prefs[Keys.AI_MODEL_NAME] = provider.defaultModel
+        }
+    }
+
+    override suspend fun setAiModelName(modelName: String) {
+        dataStore.edit { it[Keys.AI_MODEL_NAME] = modelName.trim() }
+    }
+
+    override suspend fun setAiCustomBaseUrl(baseUrl: String) {
+        dataStore.edit { it[Keys.AI_CUSTOM_BASE_URL] = baseUrl.trim() }
+    }
+
+    override suspend fun setAiPermissions(permissions: AiPermissions) {
+        dataStore.edit { prefs ->
+            prefs[Keys.AI_ALLOW_READ] = permissions.allowReadWorkoutData
+            prefs[Keys.AI_ALLOW_CREATE] = permissions.allowCreate
+            prefs[Keys.AI_ALLOW_EDIT] = permissions.allowEdit
+            prefs[Keys.AI_ALLOW_DELETE] = permissions.allowDelete
+        }
     }
 
     override suspend fun restorePreferences(

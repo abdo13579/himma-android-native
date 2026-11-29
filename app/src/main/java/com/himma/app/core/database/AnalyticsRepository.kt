@@ -221,6 +221,7 @@ class RoomAnalyticsRepository @Inject constructor(
                         if (finalRecord == null) {
                             analyticsDao.deletePersonalRecordForExercise(exerciseId)
                         } else {
+                            analyticsDao.deletePersonalRecordForExercise(exerciseId)
                             analyticsDao.upsertPersonalRecord(
                                 PersonalRecordEntity(
                                     id = finalRecord.id,

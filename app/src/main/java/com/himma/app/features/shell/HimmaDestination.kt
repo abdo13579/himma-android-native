@@ -3,6 +3,7 @@ package com.himma.app.features.shell
 import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ListAlt
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.QueryStats
 import androidx.compose.material.icons.rounded.Settings
@@ -39,6 +40,12 @@ enum class HimmaDestination(
         labelRes = R.string.nav_analytics,
         titleRes = R.string.analytics_title,
         icon = Icons.Rounded.QueryStats,
+    ),
+    AI(
+        route = "ai",
+        labelRes = R.string.nav_ai,
+        titleRes = R.string.ai_title,
+        icon = Icons.Rounded.AutoAwesome,
     ),
     SETTINGS(
         route = "settings",

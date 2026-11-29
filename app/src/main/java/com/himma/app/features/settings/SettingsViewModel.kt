@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.himma.app.core.ai.AiApiClient
+import com.himma.app.core.ai.AiCryptoStorage
 import com.himma.app.core.backup.AutoBackupScheduler
 import com.himma.app.core.backup.BackupInspection
 import com.himma.app.core.backup.BackupRepository
@@ -15,6 +17,11 @@ import com.himma.app.core.updater.AppUpdateRepository
 import com.himma.app.core.updater.UpdateCheckUiState
 import com.himma.app.core.updater.UpdateDownloadState
 import com.himma.app.core.updater.UpdateInstaller
+import com.himma.app.domain.model.AiApiException
+import com.himma.app.domain.model.AiConfig
+import com.himma.app.domain.model.AiErrorCode
+import com.himma.app.domain.model.AiPermissions
+import com.himma.app.domain.model.AiProvider
 import com.himma.app.domain.model.AppLanguage
 import com.himma.app.domain.model.BackupValidationError
 import com.himma.app.domain.model.BackupValidationException
@@ -43,6 +50,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 
+sealed interface AiTestStatus {
+    data object Idle : AiTestStatus
+    data object Testing : AiTestStatus
+    data object Success : AiTestStatus
+    data class Error(val code: AiErrorCode, val detail: String) : AiTestStatus
+}
+
 data class SettingsUiState(
     val preferences: UserPreferences = UserPreferences(),
     val displayNameInput: String = "",
@@ -54,10 +68,15 @@ data class SettingsUiState(
     val pendingRestore: BackupInspection? = null,
     val showCustomExportDialog: Boolean = false,
     val customExportOptions: CustomExportOptions = CustomExportOptions(),
+    val aiHasApiKey: Boolean = false,
+    val aiTestStatus: AiTestStatus = AiTestStatus.Idle,
+    val aiAvailableModels: List<String> = emptyList(),
+    val isFetchingAiModels: Boolean = false,
 )
 
 sealed interface SettingsEvent {
     data object ProfileSaved : SettingsEvent
+    data object AiKeySaved : SettingsEvent
     data object JsonExported : SettingsEvent
     data object CsvExported : SettingsEvent
     data object SnapshotCreated : SettingsEvent
@@ -73,6 +92,8 @@ class SettingsViewModel @Inject constructor(
     private val autoBackupScheduler: AutoBackupScheduler,
     private val appUpdateRepository: AppUpdateRepository,
     private val updateInstaller: UpdateInstaller,
+    private val aiCryptoStorage: AiCryptoStorage,
+    private val aiApiClient: AiApiClient,
 ) : ViewModel() {
 
     private val _updateCheckState = MutableStateFlow<UpdateCheckUiState>(UpdateCheckUiState.Idle)
@@ -103,6 +124,9 @@ class SettingsViewModel @Inject constructor(
 
     private val drafts = MutableStateFlow(DraftInputs())
     private val backupStatus = MutableStateFlow(BackupUiStatus())
+    private val aiTestStatus = MutableStateFlow<AiTestStatus>(AiTestStatus.Idle)
+    private val aiAvailableModels = MutableStateFlow<List<String>>(emptyList())
+    private val isFetchingAiModels = MutableStateFlow(false)
     private val _events = MutableSharedFlow<SettingsEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<SettingsEvent> = _events.asSharedFlow()
 
@@ -116,11 +140,23 @@ class SettingsViewModel @Inject constructor(
     }
 
     val uiState: StateFlow<SettingsUiState> = combine(
-        preferencesRepository.preferences,
-        profileRepository.profile,
-        drafts,
-        backupStatus,
-    ) { prefs, profile, draft, backup ->
+        combine(
+            preferencesRepository.preferences,
+            profileRepository.profile,
+            drafts,
+            backupStatus,
+        ) { prefs, profile, draft, backup ->
+            Quad(prefs, profile, draft, backup)
+        },
+        combine(
+            aiCryptoStorage.hasApiKeyFlow,
+            aiTestStatus,
+            aiAvailableModels,
+            isFetchingAiModels,
+        ) { hasKey, testStatus, models, fetching ->
+            Quad(hasKey, testStatus, models, fetching)
+        },
+    ) { (prefs, profile, draft, backup), (hasKey, testStatus, models, fetching) ->
         val defaultWeightText = profile?.bodyWeightKg?.let { kg ->
             WeightUnit.toDisplayWeight(kg, prefs.weightUnit).toString()
         }.orEmpty()
@@ -136,6 +172,10 @@ class SettingsViewModel @Inject constructor(
             pendingRestore = backup.pendingRestore,
             showCustomExportDialog = backup.showCustomExportDialog,
             customExportOptions = backup.customExportOptions,
+            aiHasApiKey = hasKey,
+            aiTestStatus = testStatus,
+            aiAvailableModels = models,
+            isFetchingAiModels = fetching,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -382,6 +422,116 @@ class SettingsViewModel @Inject constructor(
             preferencesRepository.setOnboardingCompleted(false)
         }
     }
+
+    fun setAiProvider(provider: AiProvider) {
+        aiTestStatus.value = AiTestStatus.Idle
+        aiAvailableModels.value = emptyList()
+        viewModelScope.launch {
+            preferencesRepository.setAiProvider(provider)
+        }
+    }
+
+    fun setAiModelName(modelName: String) {
+        aiTestStatus.value = AiTestStatus.Idle
+        viewModelScope.launch {
+            preferencesRepository.setAiModelName(modelName)
+        }
+    }
+
+    fun setAiCustomBaseUrl(baseUrl: String) {
+        aiTestStatus.value = AiTestStatus.Idle
+        viewModelScope.launch {
+            preferencesRepository.setAiCustomBaseUrl(baseUrl)
+        }
+    }
+
+    fun setAiPermissions(permissions: AiPermissions) {
+        viewModelScope.launch {
+            preferencesRepository.setAiPermissions(permissions)
+        }
+    }
+
+    fun saveAiApiKey(rawKey: String) {
+        aiTestStatus.value = AiTestStatus.Idle
+        viewModelScope.launch {
+            aiCryptoStorage.saveApiKey(rawKey)
+            _events.emit(SettingsEvent.AiKeySaved)
+        }
+    }
+
+    fun clearAiApiKey() {
+        aiTestStatus.value = AiTestStatus.Idle
+        viewModelScope.launch {
+            aiCryptoStorage.clearApiKey()
+        }
+    }
+
+    fun testAiConnection(unsavedKey: String) {
+        viewModelScope.launch {
+            aiTestStatus.value = AiTestStatus.Testing
+            val prefs = preferencesRepository.preferences.first()
+            val keyToUse = unsavedKey.trim().ifEmpty { aiCryptoStorage.getApiKey().orEmpty() }
+            if (keyToUse.isEmpty()) {
+                aiTestStatus.value = AiTestStatus.Error(AiErrorCode.MISSING_API_KEY, "")
+                return@launch
+            }
+            val config = AiConfig(
+                provider = prefs.aiProvider,
+                modelName = prefs.aiModelName,
+                customBaseUrl = prefs.aiCustomBaseUrl,
+                hasApiKey = true,
+                permissions = prefs.aiPermissions,
+            )
+            val result = aiApiClient.testConnection(config, keyToUse)
+            aiTestStatus.value = result.fold(
+                onSuccess = { AiTestStatus.Success },
+                onFailure = { err ->
+                    val aiErr = err as? AiApiException
+                    AiTestStatus.Error(
+                        code = aiErr?.code ?: AiErrorCode.NETWORK_UNAVAILABLE,
+                        detail = err.message.orEmpty(),
+                    )
+                },
+            )
+        }
+    }
+
+    fun fetchAiModels(unsavedKey: String) {
+        viewModelScope.launch {
+            isFetchingAiModels.value = true
+            aiTestStatus.value = AiTestStatus.Idle
+            val prefs = preferencesRepository.preferences.first()
+            val keyToUse = unsavedKey.trim().ifEmpty { aiCryptoStorage.getApiKey().orEmpty() }
+            if (keyToUse.isEmpty()) {
+                isFetchingAiModels.value = false
+                aiTestStatus.value = AiTestStatus.Error(AiErrorCode.MISSING_API_KEY, "")
+                return@launch
+            }
+            val config = AiConfig(
+                provider = prefs.aiProvider,
+                modelName = prefs.aiModelName,
+                customBaseUrl = prefs.aiCustomBaseUrl,
+                hasApiKey = true,
+                permissions = prefs.aiPermissions,
+            )
+            val result = aiApiClient.fetchAvailableModels(config, keyToUse)
+            result.fold(
+                onSuccess = { models ->
+                    aiAvailableModels.value = models
+                },
+                onFailure = { err ->
+                    val aiErr = err as? AiApiException
+                    aiTestStatus.value = AiTestStatus.Error(
+                        code = aiErr?.code ?: AiErrorCode.NETWORK_UNAVAILABLE,
+                        detail = err.message.orEmpty(),
+                    )
+                },
+            )
+            isFetchingAiModels.value = false
+        }
+    }
+
+    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
     private fun runBackupOperation(block: suspend () -> Unit) {
         viewModelScope.launch {

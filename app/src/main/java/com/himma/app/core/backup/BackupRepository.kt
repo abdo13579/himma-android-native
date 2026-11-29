@@ -6,12 +6,15 @@ import androidx.room.withTransaction
 import com.himma.app.BuildConfig
 import com.himma.app.core.database.ExerciseRepository
 import com.himma.app.core.database.HimmaDatabase
+import com.himma.app.core.database.dao.AiChatDao
 import com.himma.app.core.database.dao.AnalyticsDao
 import com.himma.app.core.database.dao.ExerciseDao
 import com.himma.app.core.database.dao.RoutineDao
 import com.himma.app.core.database.dao.UserProfileDao
 import com.himma.app.core.database.dao.WeeklyScheduleDao
 import com.himma.app.core.database.dao.WorkoutDao
+import com.himma.app.core.database.entity.AiChatMessageEntity
+import com.himma.app.core.database.entity.AiConversationEntity
 import com.himma.app.core.database.entity.BodyWeightEntity
 import com.himma.app.core.database.entity.ExerciseEntity
 import com.himma.app.core.database.entity.PersonalRecordEntity
@@ -23,6 +26,8 @@ import com.himma.app.core.database.entity.WorkoutEntity
 import com.himma.app.core.database.entity.WorkoutSetEntity
 import com.himma.app.core.datastore.UserPreferencesRepository
 import com.himma.app.domain.model.AppLanguage
+import com.himma.app.domain.model.BackupAiChatMessage
+import com.himma.app.domain.model.BackupAiConversation
 import com.himma.app.domain.model.BackupBodyWeight
 import com.himma.app.domain.model.BackupExercise
 import com.himma.app.domain.model.BackupPersonalRecord
@@ -87,6 +92,7 @@ class LocalBackupRepository @Inject constructor(
     private val weeklyScheduleDao: WeeklyScheduleDao,
     private val workoutDao: WorkoutDao,
     private val analyticsDao: AnalyticsDao,
+    private val aiChatDao: AiChatDao,
     private val exerciseRepository: ExerciseRepository,
     private val preferencesRepository: UserPreferencesRepository,
 ) : BackupRepository {
@@ -110,14 +116,21 @@ class LocalBackupRepository @Inject constructor(
                 val workoutSets = if (options.exportWorkouts) workoutDao.getAllWorkoutSetsOnce() else emptyList()
                 val personalRecords = if (options.exportProfileAndStats) analyticsDao.getAllPersonalRecordsOnce() else emptyList()
                 val bodyWeights = if (options.exportProfileAndStats) analyticsDao.getAllBodyWeightsOnce() else emptyList()
-                Triple(
-                    Triple(profile, customExercises, routines),
-                    Triple(routineExercises, weeklySchedule, workouts),
-                    Triple(workoutSets, personalRecords, bodyWeights),
+                val aiConversations = if (options.exportAiChat) aiChatDao.getAllConversationsOnce() else emptyList()
+                val aiChatMessages = if (options.exportAiChat) aiChatDao.getAllMessagesOnce() else emptyList()
+                Pair(
+                    Triple(
+                        Triple(profile, customExercises, routines),
+                        Triple(routineExercises, weeklySchedule, workouts),
+                        Triple(workoutSets, personalRecords, bodyWeights),
+                    ),
+                    Pair(aiConversations, aiChatMessages),
                 )
             }
         }
-        val (first, second, third) = snapshot
+        val (tripleSnapshot, aiChatPair) = snapshot
+        val (aiConversations, aiChatMessages) = aiChatPair
+        val (first, second, third) = tripleSnapshot
         val (profile, customExercises, routines) = first
         val (routineExercises, weeklySchedule, workouts) = second
         val (workoutSets, personalRecords, bodyWeights) = third
@@ -227,6 +240,25 @@ class LocalBackupRepository @Inject constructor(
                     id = it.id,
                     weightKg = it.weightKg,
                     recordedAt = it.recordedAt,
+                )
+            },
+            aiConversations = aiConversations.map {
+                BackupAiConversation(
+                    id = it.id,
+                    title = it.title,
+                    createdAt = it.createdAt,
+                    updatedAt = it.updatedAt,
+                )
+            },
+            aiChatMessages = aiChatMessages.map {
+                BackupAiChatMessage(
+                    id = it.id,
+                    conversationId = it.conversationId,
+                    role = it.role,
+                    content = it.content,
+                    actionsSummaryJson = it.actionsSummaryJson,
+                    isError = it.isError,
+                    createdAt = it.createdAt,
                 )
             },
         )
@@ -347,6 +379,8 @@ class LocalBackupRepository @Inject constructor(
     override fun hasLocalAutoSnapshot(): Boolean = latestAutoSnapshotFile.exists()
 
     internal suspend fun applyReplaceRestore(document: HimmaBackupDocument): RestoreSummary {
+        aiChatDao.clearAllMessages()
+        aiChatDao.clearAllConversations()
         analyticsDao.deleteAllPersonalRecords()
         analyticsDao.deleteAllBodyWeights()
         workoutDao.deleteAllWorkouts()
@@ -355,7 +389,10 @@ class LocalBackupRepository @Inject constructor(
         exerciseDao.deleteAllCustomExercises()
         userProfileDao.deleteProfile()
 
-        val customEntities = document.customExercises.map { it.toEntity() }
+        val seedExerciseIds = exerciseDao.getSeedExerciseIdsOnce().toSet()
+        val customEntities = document.customExercises
+            .filter { it.id !in seedExerciseIds }
+            .map { it.toEntity() }
         if (customEntities.isNotEmpty()) {
             exerciseDao.upsertAll(customEntities)
         }
@@ -439,6 +476,33 @@ class LocalBackupRepository @Inject constructor(
             analyticsDao.insertAllBodyWeights(bodyWeights)
         }
 
+        val convEntities = document.aiConversations.map { conv ->
+            AiConversationEntity(
+                id = conv.id,
+                title = conv.title,
+                createdAt = conv.createdAt,
+                updatedAt = conv.updatedAt,
+            )
+        }
+        if (convEntities.isNotEmpty()) {
+            aiChatDao.insertAllConversations(convEntities)
+        }
+
+        val chatEntities = document.aiChatMessages.map { msg ->
+            AiChatMessageEntity(
+                id = msg.id,
+                conversationId = msg.conversationId,
+                role = msg.role,
+                content = msg.content,
+                actionsSummaryJson = msg.actionsSummaryJson,
+                isError = msg.isError,
+                createdAt = msg.createdAt,
+            )
+        }
+        if (chatEntities.isNotEmpty()) {
+            aiChatDao.insertAll(chatEntities)
+        }
+
         return RestoreSummary(
             mode = RestoreMode.REPLACE,
             restoredCustomExercises = customEntities.size,
@@ -447,6 +511,7 @@ class LocalBackupRepository @Inject constructor(
             restoredSets = validSets.size,
             skippedMissingExercises = skippedRoutineEx.size + skippedWorkoutSets.size,
             restoredScheduleDays = scheduleEntities.size,
+            restoredAiChatMessages = chatEntities.size,
         )
     }
 
@@ -466,11 +531,14 @@ class LocalBackupRepository @Inject constructor(
             }
         }
 
+        val seedExerciseIds = exerciseDao.getSeedExerciseIdsOnce().toSet()
         val existingCustomById = exerciseDao.getCustomExercisesOnce().associateBy { it.id }
         val customToUpsert = document.customExercises
             .filter { incoming ->
-                val current = existingCustomById[incoming.id]
-                current == null || incoming.updatedAt > current.updatedAt
+                incoming.id !in seedExerciseIds && run {
+                    val current = existingCustomById[incoming.id]
+                    current == null || incoming.updatedAt > current.updatedAt
+                }
             }
             .map { it.toEntity() }
         if (customToUpsert.isNotEmpty()) {
@@ -568,6 +636,39 @@ class LocalBackupRepository @Inject constructor(
             analyticsDao.insertAllBodyWeights(bwToInsert)
         }
 
+        val existingConvIds = aiChatDao.getAllConversationsOnce().map { it.id }.toSet()
+        val convToInsert = document.aiConversations
+            .filter { it.id !in existingConvIds }
+            .map { conv ->
+                AiConversationEntity(
+                    id = conv.id,
+                    title = conv.title,
+                    createdAt = conv.createdAt,
+                    updatedAt = conv.updatedAt,
+                )
+            }
+        if (convToInsert.isNotEmpty()) {
+            aiChatDao.insertAllConversations(convToInsert)
+        }
+
+        val existingChatIds = aiChatDao.getAllMessagesOnce().map { it.id }.toSet()
+        val chatToInsert = document.aiChatMessages
+            .filter { it.id !in existingChatIds }
+            .map { msg ->
+                AiChatMessageEntity(
+                    id = msg.id,
+                    conversationId = msg.conversationId,
+                    role = msg.role,
+                    content = msg.content,
+                    actionsSummaryJson = msg.actionsSummaryJson,
+                    isError = msg.isError,
+                    createdAt = msg.createdAt,
+                )
+            }
+        if (chatToInsert.isNotEmpty()) {
+            aiChatDao.insertAll(chatToInsert)
+        }
+
         return RestoreSummary(
             mode = RestoreMode.MERGE,
             restoredCustomExercises = customToUpsert.size,
@@ -576,6 +677,7 @@ class LocalBackupRepository @Inject constructor(
             restoredSets = validSets.size,
             skippedMissingExercises = skippedCount,
             restoredScheduleDays = scheduleToUpsert.size,
+            restoredAiChatMessages = chatToInsert.size,
         )
     }
 

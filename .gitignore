@@ -14,6 +14,7 @@ out/
 # Keystores & Signing
 *.jks
 *.keystore
+keystore.properties
 
 # Build Artifacts
 *.apk

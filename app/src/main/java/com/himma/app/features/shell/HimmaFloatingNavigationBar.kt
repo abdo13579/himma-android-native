@@ -77,7 +77,7 @@ fun HimmaFloatingNavigationBar(
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
             ),
             modifier = Modifier
-                .widthIn(max = 480.dp)
+                .widthIn(max = 520.dp)
                 .height(68.dp),
         ) {
             Row(
@@ -166,7 +166,7 @@ private fun FloatingNavigationItem(
     ) {
         Box(
             modifier = Modifier
-                .width(48.dp)
+                .width(42.dp)
                 .height(28.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(pillColor),
@@ -191,7 +191,7 @@ private fun FloatingNavigationItem(
                     Text(
                         text = stringResource(id = destination.labelRes),
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                         ),
                         color = textColor,
@@ -206,7 +206,7 @@ private fun FloatingNavigationItem(
                 Text(
                     text = stringResource(id = destination.labelRes),
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                     ),
                     color = textColor,

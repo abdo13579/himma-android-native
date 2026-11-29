@@ -1,5 +1,7 @@
 package com.himma.app.core.datastore
 
+import com.himma.app.domain.model.AiPermissions
+import com.himma.app.domain.model.AiProvider
 import com.himma.app.domain.model.AppLanguage
 import com.himma.app.domain.model.ThemeMode
 import com.himma.app.domain.model.WeekScheduleHelper
@@ -19,6 +21,10 @@ data class UserPreferences(
     val animationsEnabled: Boolean = true,
     val weekStartDay: DayOfWeek = WeekScheduleHelper.DEFAULT_WEEK_START,
     val seedCatalogVersion: Int = 0,
+    val aiProvider: AiProvider = AiProvider.GEMINI,
+    val aiModelName: String = AiProvider.GEMINI.defaultModel,
+    val aiCustomBaseUrl: String = "",
+    val aiPermissions: AiPermissions = AiPermissions(),
 ) {
     companion object {
         const val DEFAULT_REST_SECONDS = 90

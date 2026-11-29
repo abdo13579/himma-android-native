@@ -26,6 +26,7 @@ import argparse
 import concurrent.futures
 import io
 import json
+import re
 import sys
 import urllib.request
 from pathlib import Path
@@ -146,7 +147,7 @@ def build_seed(
     if include_extra_upstream:
         for up in upstream:
             ex_id = up.get("id")
-            if not ex_id or ex_id in curated_by_id:
+            if not ex_id or not re.fullmatch(r"[A-Za-z0-9_-]+", str(ex_id)) or ex_id in curated_by_id:
                 continue
             primary = normalize_muscle((up.get("primaryMuscles") or ["core"])[0])
             secondary = list(
@@ -183,7 +184,12 @@ def download_and_convert_exercise_webp(
 ) -> tuple[str, int, str | None]:
     from PIL import Image
 
-    out_dir = media_dir / ex_id
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", ex_id):
+        raise ValueError(f"Unsafe exercise id: {ex_id!r}")
+    resolved_media_dir = media_dir.resolve()
+    out_dir = (resolved_media_dir / ex_id).resolve()
+    if not out_dir.is_relative_to(resolved_media_dir) or out_dir == resolved_media_dir:
+        raise ValueError(f"Exercise id escapes media_dir: {ex_id!r}")
     out_dir.mkdir(parents=True, exist_ok=True)
     written = 0
     for frame in (0, 1):

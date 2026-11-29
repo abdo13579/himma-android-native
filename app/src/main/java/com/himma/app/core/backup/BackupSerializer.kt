@@ -61,6 +61,7 @@ object BackupSerializer {
         workoutCount = document.workouts.size,
         setCount = document.workoutSets.size,
         weeklyScheduleCount = document.weeklySchedule.size,
+        aiChatMessageCount = document.aiChatMessages.size,
     )
 
     private fun isStructurallyValid(document: HimmaBackupDocument): Boolean {
@@ -182,6 +183,14 @@ object BackupSerializer {
                 }
             }
         ) {
+            return false
+        }
+
+        val chatIds = document.aiChatMessages.map { it.id }
+        if (chatIds.any { it.isBlank() } || chatIds.distinct().size != chatIds.size) {
+            return false
+        }
+        if (document.aiChatMessages.any { it.createdAt < 0L }) {
             return false
         }
 

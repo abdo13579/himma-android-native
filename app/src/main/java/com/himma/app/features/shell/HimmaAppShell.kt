@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -56,6 +57,7 @@ import androidx.navigation.navArgument
 import com.himma.app.R
 import com.himma.app.domain.model.WeightUnit
 import com.himma.app.domain.model.WorkoutMath
+import com.himma.app.features.ai.AiAssistantScreen
 import com.himma.app.features.analytics.AnalyticsScreen
 import com.himma.app.features.exercises.CustomExerciseScreen
 import com.himma.app.features.exercises.ExerciseDetailScreen
@@ -95,6 +97,7 @@ private val TopLevelRoutes = setOf(
     HimmaDestination.ROUTINES.route,
     HimmaDestination.EXERCISES.route,
     HimmaDestination.ANALYTICS.route,
+    HimmaDestination.AI.route,
     HimmaDestination.SETTINGS.route,
 )
 
@@ -224,7 +227,13 @@ fun HimmaAppShell(
         NavHost(
             navController = navController,
             startDestination = HimmaDestination.TODAY.route,
-            modifier = if (showShellChrome) Modifier.padding(innerPadding) else Modifier,
+            modifier = if (showShellChrome) {
+                Modifier
+                    .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
+            } else {
+                Modifier
+            },
             enterTransition = {
                 if (!animationsEnabled) return@NavHost EnterTransition.None
                 val target = targetState.destination.route
@@ -407,6 +416,21 @@ fun HimmaAppShell(
                         onShowMessage = { msg ->
                             coroutineScope.launch {
                                 snackbarHostState.showSnackbar(msg)
+                            }
+                        },
+                    )
+                }
+            }
+            composable(HimmaDestination.AI.route) {
+                PageContentEntrance(enabled = animationsEnabled) {
+                    AiAssistantScreen(
+                        onOpenSettings = {
+                            navController.navigate(HimmaDestination.SETTINGS.route) {
+                                popUpTo(navController.graph.findStartDestination().id) {
+                                    saveState = true
+                                }
+                                launchSingleTop = true
+                                restoreState = true
                             }
                         },
                     )
