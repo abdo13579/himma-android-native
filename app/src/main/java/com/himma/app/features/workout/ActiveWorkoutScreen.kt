@@ -73,6 +73,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -84,8 +86,10 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -144,6 +148,20 @@ fun ActiveWorkoutScreen(
     var menuExpanded by remember { mutableStateOf(false) }
     var showFinishDialog by remember { mutableStateOf(false) }
     var showDiscardDialog by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+    val modeClearedMessage = stringResource(id = R.string.workout_mode_switched_cleared)
+    val noSetsFinishHint = stringResource(id = R.string.workout_finish_no_sets_hint)
+
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { event ->
+            when (event) {
+                ActiveWorkoutEvent.ModeSwitchedWeightsCleared -> {
+                    snackbarHostState.showSnackbar(modeClearedMessage)
+                }
+            }
+        }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -211,6 +229,7 @@ fun ActiveWorkoutScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 CenterAlignedTopAppBar(
@@ -264,7 +283,15 @@ fun ActiveWorkoutScreen(
                     },
                     actions = {
                         FilledTonalButton(
-                            onClick = { showFinishDialog = true },
+                            onClick = {
+                                if (completedSets == 0) {
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(noSetsFinishHint)
+                                    }
+                                } else {
+                                    showFinishDialog = true
+                                }
+                            },
                             enabled = state.session != null,
                             modifier = Modifier.heightIn(min = 48.dp),
                         ) {
@@ -431,6 +458,9 @@ fun ActiveWorkoutScreen(
                                 onSetTypeChange = { set, type ->
                                     viewModel.updateSetType(set, type)
                                 },
+                                onRpeChange = { set, rpe ->
+                                    viewModel.updateRpe(set, rpe)
+                                },
                                 onToggleComplete = { set ->
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     viewModel.toggleSetCompleted(
@@ -568,6 +598,7 @@ private fun WorkoutExerciseCard(
     onRepsChange: (WorkoutSet, String) -> Unit,
     onDurationChange: (WorkoutSet, Int?) -> Unit,
     onSetTypeChange: (WorkoutSet, SetType) -> Unit,
+    onRpeChange: (WorkoutSet, Double?) -> Unit = { _, _ -> },
     onToggleComplete: (WorkoutSet) -> Unit,
     onWeightUnitModeChange: (WeightUnitMode) -> Unit = {},
     onRemoveSet: (WorkoutSet) -> Unit,
@@ -701,6 +732,7 @@ private fun WorkoutExerciseCard(
                         onRepsChange = { onRepsChange(set, it) },
                         onDurationChange = { onDurationChange(set, it) },
                         onSetTypeChange = { onSetTypeChange(set, it) },
+                        onRpeChange = { onRpeChange(set, it) },
                         onToggleComplete = { onToggleComplete(set) },
                         onRemoveSet = {
                             if (group.sets.size > 1) {
@@ -743,6 +775,7 @@ private fun WorkoutSetRow(
     onRepsChange: (String) -> Unit,
     onDurationChange: (Int?) -> Unit,
     onSetTypeChange: (SetType) -> Unit,
+    onRpeChange: (Double?) -> Unit = {},
     onToggleComplete: () -> Unit,
     onRemoveSet: () -> Unit,
 ) {
@@ -784,18 +817,19 @@ private fun WorkoutSetRow(
     var minText by remember(set.id) { mutableStateOf(formattedMin) }
     var secText by remember(set.id) { mutableStateOf(formattedSec) }
 
-    LaunchedEffect(formattedMin, isMinFocused) {
-        if (!isMinFocused && minText != formattedMin) {
+    LaunchedEffect(formattedMin, isMinFocused, isSecFocused) {
+        if (!isMinFocused && !isSecFocused && minText != formattedMin) {
             minText = formattedMin
         }
     }
-    LaunchedEffect(formattedSec, isSecFocused) {
-        if (!isSecFocused && secText != formattedSec) {
+    LaunchedEffect(formattedSec, isMinFocused, isSecFocused) {
+        if (!isSecFocused && !isMinFocused && secText != formattedSec) {
             secText = formattedSec
         }
     }
 
     var typeMenuExpanded by remember(set.id) { mutableStateOf(false) }
+    var rpeMenuExpanded by remember(set.id) { mutableStateOf(false) }
 
     Surface(
         color = if (set.isCompleted) {
@@ -821,10 +855,10 @@ private fun WorkoutSetRow(
                 } else {
                     stringResource(id = R.string.workout_previous_none)
                 }
-            } else if (isStackPlates || previousHint?.weightUnitMode == WeightUnitMode.STACK_PLATES) {
-                if (previousHint?.weightKg != null || previousHint?.reps != null) {
-                    val prevPlates = previousHint?.weightKg?.let { formatCleanNumber(it) } ?: "0"
-                    val prevReps = previousHint?.reps?.toString() ?: "0"
+            } else if (previousHint?.weightUnitMode == WeightUnitMode.STACK_PLATES) {
+                if (previousHint.weightKg != null || previousHint.reps != null) {
+                    val prevPlates = previousHint.weightKg?.let { formatCleanNumber(it) } ?: "0"
+                    val prevReps = previousHint.reps?.toString() ?: "0"
                     stringResource(
                         id = R.string.workout_previous_plates_hint,
                         prevPlates,
@@ -855,7 +889,7 @@ private fun WorkoutSetRow(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.weight(1f),
                 ) {
                     Text(
@@ -909,6 +943,78 @@ private fun WorkoutSetRow(
                         }
                     }
 
+                    if (exerciseType != ExerciseType.TIME) {
+                        Box {
+                            Box(
+                                modifier = Modifier
+                                    .widthIn(min = 48.dp)
+                                    .heightIn(min = 48.dp)
+                                    .clickable { rpeMenuExpanded = true },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val rpeLabel = set.rpe?.let { rpeValue ->
+                                    stringResource(
+                                        id = R.string.workout_rpe_chip_value,
+                                        formatCleanNumber(rpeValue),
+                                    )
+                                } ?: stringResource(id = R.string.workout_rpe_chip_empty)
+                                Surface(
+                                    color = if (set.rpe != null) {
+                                        MaterialTheme.colorScheme.tertiaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f)
+                                    },
+                                    shape = MaterialTheme.shapes.small,
+                                ) {
+                                    Text(
+                                        text = rpeLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (set.rpe != null) {
+                                            MaterialTheme.colorScheme.onTertiaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = rpeMenuExpanded,
+                                onDismissRequest = { rpeMenuExpanded = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(id = R.string.workout_rpe_select_title),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    },
+                                    enabled = false,
+                                    onClick = {},
+                                )
+                                if (set.rpe != null) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(id = R.string.workout_rpe_clear)) },
+                                        onClick = {
+                                            rpeMenuExpanded = false
+                                            onRpeChange(null)
+                                        },
+                                    )
+                                }
+                                listOf(6.0, 6.5, 7.0, 7.5, 8.0, 8.5, 9.0, 9.5, 10.0).forEach { value ->
+                                    DropdownMenuItem(
+                                        text = { Text("RPE ${formatCleanNumber(value)}") },
+                                        onClick = {
+                                            rpeMenuExpanded = false
+                                            onRpeChange(value)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     if (prevText.isNotBlank()) {
                         Text(
                             text = prevText,
@@ -945,12 +1051,16 @@ private fun WorkoutSetRow(
                         value = minText,
                         onValueChange = {
                             minText = it
-                            val m = it.trim().toIntOrNull()
-                            val s = secText.trim().toIntOrNull()
-                            if (m == null && s == null) {
+                            if (it.isBlank() && secText.isBlank()) {
                                 onDurationChange(null)
                             } else {
-                                onDurationChange(((m ?: 0) * 60 + (s ?: 0)).coerceIn(0, 86400))
+                                val m = it.trim().toIntOrNull()
+                                val s = secText.trim().toIntOrNull()
+                                if (m == null && s == null) {
+                                    onDurationChange(null)
+                                } else {
+                                    onDurationChange(((m ?: 0) * 60 + (s ?: 0)).coerceIn(0, 86400))
+                                }
                             }
                         },
                         label = {
@@ -973,12 +1083,16 @@ private fun WorkoutSetRow(
                         value = secText,
                         onValueChange = {
                             secText = it
-                            val m = minText.trim().toIntOrNull()
-                            val s = it.trim().toIntOrNull()
-                            if (m == null && s == null) {
+                            if (minText.isBlank() && it.isBlank()) {
                                 onDurationChange(null)
                             } else {
-                                onDurationChange(((m ?: 0) * 60 + (s ?: 0)).coerceIn(0, 86400))
+                                val m = minText.trim().toIntOrNull()
+                                val s = it.trim().toIntOrNull()
+                                if (m == null && s == null) {
+                                    onDurationChange(null)
+                                } else {
+                                    onDurationChange(((m ?: 0) * 60 + (s ?: 0)).coerceIn(0, 86400))
+                                }
                             }
                         },
                         label = {

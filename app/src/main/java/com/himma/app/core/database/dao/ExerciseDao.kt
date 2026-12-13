@@ -36,9 +36,9 @@ interface ExerciseDao {
           AND (:equipmentFilter IS NULL OR equipment = :equipmentFilter)
           AND (
               :query = ''
-              OR name_en LIKE '%' || :query || '%' COLLATE NOCASE
-              OR name_ar LIKE '%' || :query || '%'
-              OR (:normalizedQuery != '' AND name_ar_normalized LIKE '%' || :normalizedQuery || '%')
+              OR name_en LIKE '%' || :query || '%' ESCAPE '\' COLLATE NOCASE
+              OR name_ar LIKE '%' || :query || '%' ESCAPE '\'
+              OR (:normalizedQuery != '' AND name_ar_normalized LIKE '%' || :normalizedQuery || '%' ESCAPE '\')
           )
         ORDER BY is_custom DESC, name_ar ASC
         """

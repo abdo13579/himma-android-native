@@ -247,7 +247,7 @@ class RoomWorkoutRepository @Inject constructor(
             val prevSet = workout?.sets
                 ?.map { it.set }
                 ?.filter { it.exerciseId == exerciseId && it.exerciseOrder == exerciseOrder }
-                ?.lastOrNull()
+                ?.maxByOrNull { it.setIndex }
             workoutDao.upsertSet(
                 WorkoutSetEntity(
                     id = UUID.randomUUID().toString(),
@@ -307,6 +307,18 @@ class RoomWorkoutRepository @Inject constructor(
     ) {
         withContext(Dispatchers.IO) {
             val existing = workoutDao.getSetByIdOnce(setId) ?: return@withContext
+            val nextIsPr = if (existing.isCompleted) {
+                evaluateLivePrForSet(
+                    set = existing.copy(
+                        weightKg = weightKg,
+                        reps = reps,
+                        durationSeconds = durationSeconds,
+                        setType = setType.name,
+                    ),
+                )
+            } else {
+                false
+            }
             workoutDao.upsertSet(
                 existing.copy(
                     weightKg = weightKg,
@@ -314,6 +326,7 @@ class RoomWorkoutRepository @Inject constructor(
                     durationSeconds = durationSeconds,
                     setType = setType.name,
                     rpe = rpe,
+                    isPr = nextIsPr,
                 ),
             )
         }
@@ -347,29 +360,23 @@ class RoomWorkoutRepository @Inject constructor(
                         if (isTimeBased) {
                             if (updatedDuration == null) updatedDuration = previous.durationSeconds
                         } else {
-                            if (updatedWeight == null) updatedWeight = previous.weightKg
+                            val sameUnitMode = WeightUnitMode.fromNameOrDefault(previous.weightUnitMode) ==
+                                WeightUnitMode.fromNameOrDefault(existing.weightUnitMode)
+                            if (updatedWeight == null && sameUnitMode) {
+                                updatedWeight = previous.weightKg
+                            }
                             if (updatedReps == null) updatedReps = previous.reps
                         }
                     }
                 }
 
-                val isStackPlates = WeightUnitMode.fromNameOrDefault(existing.weightUnitMode) == WeightUnitMode.STACK_PLATES
-                val isLivePr = if (nextCompleted && !isTimeBased && !isStackPlates) {
-                    val existingPr = analyticsDao.getPersonalRecordForExercise(existing.exerciseId)?.let {
-                        PersonalRecord(
-                            id = it.id,
-                            exerciseId = it.exerciseId,
-                            maxWeightKg = it.maxWeightKg,
-                            maxVolumeSetKg = it.maxVolumeSetKg,
-                            estimated1rmKg = it.estimated1rmKg,
-                            achievedAt = it.achievedAt,
-                            workoutId = it.workoutId,
-                        )
-                    }
-                    BrzyckiMath.isSetPersonalRecord(
-                        weightKg = updatedWeight,
-                        reps = updatedReps,
-                        existingPr = existingPr,
+                val isLivePr = if (nextCompleted) {
+                    evaluateLivePrForSet(
+                        set = existing.copy(
+                            weightKg = updatedWeight,
+                            reps = updatedReps,
+                            durationSeconds = updatedDuration,
+                        ),
                     )
                 } else {
                     false
@@ -394,6 +401,55 @@ class RoomWorkoutRepository @Inject constructor(
                 )
             }
         }
+
+    private suspend fun evaluateLivePrForSet(set: WorkoutSetEntity): Boolean {
+        val exercise = exerciseDao.getByIdOnce(set.exerciseId)
+        val isTimeBased = exercise?.exerciseType == ExerciseType.TIME.name
+        val isStackPlates = WeightUnitMode.fromNameOrDefault(set.weightUnitMode) == WeightUnitMode.STACK_PLATES
+        val setType = SetType.fromNameOrDefault(set.setType)
+        if (isTimeBased || isStackPlates || setType == SetType.WARMUP) {
+            return false
+        }
+        var baselinePr = analyticsDao.getPersonalRecordForExercise(set.exerciseId)?.let {
+            PersonalRecord(
+                id = it.id,
+                exerciseId = it.exerciseId,
+                maxWeightKg = it.maxWeightKg,
+                maxVolumeSetKg = it.maxVolumeSetKg,
+                estimated1rmKg = it.estimated1rmKg,
+                achievedAt = it.achievedAt,
+                workoutId = it.workoutId,
+            )
+        }
+        val otherSessionSets = workoutDao.getWorkoutByIdOnce(set.workoutId)
+            ?.sets
+            ?.map { it.set }
+            ?.filter {
+                it.id != set.id &&
+                    it.exerciseId == set.exerciseId &&
+                    it.isCompleted &&
+                    SetType.fromNameOrDefault(it.setType) != SetType.WARMUP &&
+                    WeightUnitMode.fromNameOrDefault(it.weightUnitMode) != WeightUnitMode.STACK_PLATES &&
+                    (it.weightKg ?: 0.0) > 0.0 &&
+                    (it.reps ?: 0) > 0
+            }
+            .orEmpty()
+        otherSessionSets.forEach { other ->
+            baselinePr = BrzyckiMath.updateRecord(
+                existing = baselinePr,
+                exerciseId = set.exerciseId,
+                weightKg = other.weightKg ?: return@forEach,
+                reps = other.reps ?: return@forEach,
+                achievedAt = other.completedAt ?: System.currentTimeMillis(),
+                workoutId = set.workoutId,
+            )
+        }
+        return BrzyckiMath.isSetPersonalRecord(
+            weightKg = set.weightKg,
+            reps = set.reps,
+            existingPr = baselinePr,
+        )
+    }
 
     override suspend fun getPreviousHintsForExercises(
         exerciseIds: List<String>,

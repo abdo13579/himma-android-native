@@ -55,6 +55,7 @@ class SettingsViewModelTest {
     private val testDispatcher = StandardTestDispatcher()
     private lateinit var fakePrefsRepo: FakeUserPreferencesRepository
     private lateinit var fakeProfileRepo: FakeUserProfileRepository
+    private lateinit var mockAnalyticsRepo: com.himma.app.core.database.AnalyticsRepository
     private lateinit var fakeBackupRepo: FakeBackupRepository
     private lateinit var fakeScheduler: FakeAutoBackupScheduler
     private lateinit var fakeUpdateRepo: FakeAppUpdateRepository
@@ -67,6 +68,7 @@ class SettingsViewModelTest {
         Dispatchers.setMain(testDispatcher)
         fakePrefsRepo = FakeUserPreferencesRepository()
         fakeProfileRepo = FakeUserProfileRepository()
+        mockAnalyticsRepo = Mockito.mock(com.himma.app.core.database.AnalyticsRepository::class.java)
         fakeBackupRepo = FakeBackupRepository()
         fakeScheduler = FakeAutoBackupScheduler()
         fakeUpdateRepo = FakeAppUpdateRepository()
@@ -87,6 +89,7 @@ class SettingsViewModelTest {
         val viewModel = SettingsViewModel(
             fakePrefsRepo,
             fakeProfileRepo,
+            mockAnalyticsRepo,
             fakeBackupRepo,
             fakeScheduler,
             fakeUpdateRepo,
@@ -133,6 +136,7 @@ class SettingsViewModelTest {
         val viewModel = SettingsViewModel(
             fakePrefsRepo,
             fakeProfileRepo,
+            mockAnalyticsRepo,
             fakeBackupRepo,
             fakeScheduler,
             fakeUpdateRepo,
@@ -183,6 +187,7 @@ class SettingsViewModelTest {
         val viewModel = SettingsViewModel(
             fakePrefsRepo,
             fakeProfileRepo,
+            mockAnalyticsRepo,
             fakeBackupRepo,
             fakeScheduler,
             fakeUpdateRepo,
@@ -215,6 +220,7 @@ class SettingsViewModelTest {
         val viewModel = SettingsViewModel(
             fakePrefsRepo,
             fakeProfileRepo,
+            mockAnalyticsRepo,
             fakeBackupRepo,
             fakeScheduler,
             fakeUpdateRepo,
@@ -267,6 +273,7 @@ class SettingsViewModelTest {
         val viewModel = SettingsViewModel(
             fakePrefsRepo,
             fakeProfileRepo,
+            mockAnalyticsRepo,
             fakeBackupRepo,
             fakeScheduler,
             fakeUpdateRepo,

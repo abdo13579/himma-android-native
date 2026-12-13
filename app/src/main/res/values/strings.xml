@@ -217,7 +217,7 @@
     <string name="set_type_normal">Normal</string>
     <string name="set_type_warmup">Warmup</string>
     <string name="set_type_drop_set">Drop Set</string>
-    <string name="set_type_failure">Failure</string>
+    <string name="set_type_failure">Superset</string>
 
     <string name="rest_timer_label">Rest Timer</string>
     <string name="rest_timer_minus_15">-15s</string>
@@ -463,4 +463,24 @@
     <string name="settings_ai_perm_edit">Edit routines, workouts &amp; schedule</string>
     <string name="settings_ai_perm_delete">Delete routines &amp; workouts (with confirmation)</string>
     <string name="backup_export_ai_chat">AI Chat History</string>
+    <string name="workout_rpe_chip_empty">RPE</string>
+    <string name="workout_rpe_chip_value">RPE %1$s</string>
+    <string name="workout_rpe_select_title">Effort (RPE)</string>
+    <string name="workout_rpe_clear">Clear RPE</string>
+    <string name="workout_mode_switched_cleared">Mode switched; uncompleted weights cleared</string>
+    <string name="workout_finish_no_sets_hint">Complete at least one set to finish</string>
+    <string name="backup_auto_snapshot_now">Create Snapshot Now</string>
+    <string name="backup_auto_snapshot_restore">Restore Latest Snapshot</string>
+    <string name="action_close">Close</string>
+    <string name="analytics_body_weight_delete_cd">Delete weight entry</string>
+    <string name="analytics_body_weight_delete_title">Delete weight entry?</string>
+    <string name="analytics_body_weight_delete_body">This entry will be removed from your body weight log.</string>
+    <string name="analytics_chart_max_label">Max: %1$s</string>
+    <string name="analytics_chart_min_label">Min: %1$s</string>
+    <string name="analytics_plates_suffix">%1$s plates</string>
+    <string name="update_download_progress_mb">%1$.1f / %2$.1f MB (%3$d%%)</string>
+    <string name="update_check_failed">Failed to check for updates</string>
+    <string name="routine_unsaved_title">Discard changes?</string>
+    <string name="routine_unsaved_body">You have unsaved changes in this routine. Discard them and go back?</string>
+    <string name="routine_unsaved_discard">Discard</string>
 </resources>

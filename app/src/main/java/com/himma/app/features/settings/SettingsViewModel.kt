@@ -9,6 +9,7 @@ import com.himma.app.core.ai.AiCryptoStorage
 import com.himma.app.core.backup.AutoBackupScheduler
 import com.himma.app.core.backup.BackupInspection
 import com.himma.app.core.backup.BackupRepository
+import com.himma.app.core.database.AnalyticsRepository
 import com.himma.app.core.database.UserProfileRepository
 import com.himma.app.core.datastore.UserPreferences
 import com.himma.app.core.datastore.UserPreferencesRepository
@@ -88,6 +89,7 @@ sealed interface SettingsEvent {
 class SettingsViewModel @Inject constructor(
     private val preferencesRepository: UserPreferencesRepository,
     private val profileRepository: UserProfileRepository,
+    private val analyticsRepository: AnalyticsRepository,
     private val backupRepository: BackupRepository,
     private val autoBackupScheduler: AutoBackupScheduler,
     private val appUpdateRepository: AppUpdateRepository,
@@ -245,10 +247,14 @@ class SettingsViewModel @Inject constructor(
             val weightKg = parsedResult.getOrNull()?.let { entered ->
                 WeightUnit.toStorageKg(entered, activeUnit)
             }
+            val previousWeightKg = profileRepository.profile.first()?.bodyWeightKg
             profileRepository.saveProfile(
                 displayName = rawName,
                 bodyWeightKg = weightKg,
             )
+            if (weightKg != null && weightKg > 0.0 && previousWeightKg != weightKg) {
+                analyticsRepository.logBodyWeight(weightKg)
+            }
             drafts.update { current ->
                 current.copy(
                     displayName = if (current.displayName == draftSnapshot.displayName) null else current.displayName,

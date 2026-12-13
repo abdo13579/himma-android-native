@@ -157,7 +157,7 @@ class RestTimerForegroundService : Service() {
         val nowElapsed = SystemClock.elapsedRealtime()
         val newRemainingMs = (endElapsedMs - nowElapsed + deltaSeconds * 1000L).coerceAtMost(600_000L)
         if (newRemainingMs <= 0L) {
-            completeTimer()
+            stopTimerAndService()
             return
         }
         endElapsedMs = nowElapsed + newRemainingMs
@@ -199,7 +199,6 @@ class RestTimerForegroundService : Service() {
                             remainingSeconds = remainingSec,
                         ),
                     )
-                    postProgressNotification(remainingSec)
                 }
                 delay(250L)
             }
@@ -207,6 +206,7 @@ class RestTimerForegroundService : Service() {
     }
 
     private fun completeTimer() {
+        if (endElapsedMs == 0L) return
         val completedExerciseName = activeExerciseName
         tickerJob?.cancel()
         cancelWakeupAlarm()
@@ -301,6 +301,7 @@ class RestTimerForegroundService : Service() {
     private fun createLaunchIntent(): PendingIntent {
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_ACTIVE_WORKOUT, true)
         }
         return PendingIntent.getActivity(
             this,
@@ -355,10 +356,11 @@ class RestTimerForegroundService : Service() {
     }
 
     private fun createAlarmPendingIntent(): PendingIntent {
-        val intent = Intent(this, RestTimerForegroundService::class.java).apply {
+        val intent = Intent(this, RestTimerAlarmReceiver::class.java).apply {
             action = ACTION_ALARM_FIRED
+            putExtra(EXTRA_EXERCISE_NAME, activeExerciseName)
         }
-        return PendingIntent.getService(
+        return PendingIntent.getBroadcast(
             this,
             104,
             intent,
@@ -425,10 +427,11 @@ class RestTimerForegroundService : Service() {
         const val EXTRA_SECONDS = "extra_seconds"
         const val EXTRA_DELTA_SECONDS = "extra_delta_seconds"
         const val EXTRA_EXERCISE_NAME = "extra_exercise_name"
+        const val EXTRA_OPEN_ACTIVE_WORKOUT = "extra_open_active_workout"
 
         private const val CHANNEL_PROGRESS = "himma_rest_progress"
-        private const val CHANNEL_COMPLETE = "himma_rest_complete"
+        const val CHANNEL_COMPLETE = "himma_rest_complete"
         private const val NOTIFICATION_ID_PROGRESS = 4001
-        private const val NOTIFICATION_ID_COMPLETE = 4002
+        const val NOTIFICATION_ID_COMPLETE = 4002
     }
 }

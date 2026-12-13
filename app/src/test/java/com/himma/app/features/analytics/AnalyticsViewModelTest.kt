@@ -41,6 +41,7 @@ class AnalyticsViewModelTest {
     private lateinit var fakeAnalyticsRepo: FakeAnalyticsRepository
     private lateinit var fakeExerciseRepo: FakeExerciseRepository
     private lateinit var fakePrefsRepo: FakeUserPreferencesRepository
+    private lateinit var fakeProfileRepo: com.himma.app.features.onboarding.FakeUserProfileRepository
 
     @Before
     fun setup() {
@@ -48,6 +49,7 @@ class AnalyticsViewModelTest {
         fakeAnalyticsRepo = FakeAnalyticsRepository()
         fakeExerciseRepo = FakeExerciseRepository()
         fakePrefsRepo = FakeUserPreferencesRepository()
+        fakeProfileRepo = com.himma.app.features.onboarding.FakeUserProfileRepository()
     }
 
     @After
@@ -61,6 +63,7 @@ class AnalyticsViewModelTest {
             analyticsRepository = fakeAnalyticsRepo,
             exerciseRepository = fakeExerciseRepo,
             preferencesRepository = fakePrefsRepo,
+            profileRepository = fakeProfileRepo,
         )
         val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect()
@@ -120,6 +123,7 @@ class AnalyticsViewModelTest {
             analyticsRepository = fakeAnalyticsRepo,
             exerciseRepository = fakeExerciseRepo,
             preferencesRepository = fakePrefsRepo,
+            profileRepository = fakeProfileRepo,
         )
         val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect()
@@ -232,6 +236,8 @@ private class FakeAnalyticsRepository : AnalyticsRepository {
     override fun observeBodyWeightTrend(days: Int): Flow<List<BodyWeightEntry>> = bodyWeightFlow
 
     override fun observeInsights(): Flow<List<ProgressiveInsight>> = insightsFlow
+
+    override fun observeInsights(weightUnit: WeightUnit): Flow<List<ProgressiveInsight>> = insightsFlow
 
     override suspend fun logBodyWeight(weightKg: Double, recordedAt: Long) {
         bodyWeightFlow.value = bodyWeightFlow.value + BodyWeightEntry(

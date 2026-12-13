@@ -410,7 +410,7 @@ private fun HistoryTabContent(
                             }
                             IconButton(
                                 onClick = { onDeleteWorkoutClick(workout) },
-                                modifier = Modifier.size(36.dp),
+                                modifier = Modifier.size(48.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.DeleteOutline,
@@ -728,6 +728,38 @@ private fun BodyWeightTabContent(
     onRangeChange: (Int) -> Unit,
     onDeleteEntry: (String) -> Unit,
 ) {
+    var pendingDeleteEntryId by remember { mutableStateOf<String?>(null) }
+    if (pendingDeleteEntryId != null) {
+        val targetId = pendingDeleteEntryId!!
+        AlertDialog(
+            onDismissRequest = { pendingDeleteEntryId = null },
+            title = { Text(stringResource(id = R.string.analytics_body_weight_delete_title)) },
+            text = { Text(stringResource(id = R.string.analytics_body_weight_delete_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteEntryId = null
+                        onDeleteEntry(targetId)
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        text = stringResource(id = R.string.dialog_confirm_delete),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDeleteEntryId = null },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(id = R.string.exercise_cancel))
+                }
+            },
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -743,8 +775,8 @@ private fun BodyWeightTabContent(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                state.bodyWeightEntries.lastOrNull()?.let { latest ->
-                    val display = WeightUnit.toDisplayWeight(latest.weightKg, unit)
+                state.latestBodyWeightKg?.let { latestKg ->
+                    val display = WeightUnit.toDisplayWeight(latestKg, unit)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -882,12 +914,12 @@ private fun BodyWeightTabContent(
                                 )
                             }
                             IconButton(
-                                onClick = { onDeleteEntry(entry.id) },
-                                modifier = Modifier.heightIn(min = 48.dp),
+                                onClick = { pendingDeleteEntryId = entry.id },
+                                modifier = Modifier.size(48.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = null,
+                                    contentDescription = stringResource(id = R.string.analytics_body_weight_delete_cd),
                                     tint = MaterialTheme.colorScheme.error,
                                 )
                             }
@@ -952,15 +984,48 @@ private fun WorkoutDetailSheetContent(
                     fontWeight = FontWeight.Bold,
                 )
                 group.sets.filter { it.isCompleted }.forEachIndexed { idx, set ->
-                    val w = set.weightKg?.let { WeightUnit.toDisplayWeight(it, unit).toString() } ?: "0"
-                    val r = set.reps?.toString() ?: "0"
+                    val summaryText = when {
+                        group.exercise.exerciseType == com.himma.app.domain.model.ExerciseType.TIME -> {
+                            val sec = set.durationSeconds ?: 0
+                            "#${idx + 1}  •  ${com.himma.app.domain.model.WorkoutMath.formatTimer(sec)}"
+                        }
+                        set.weightUnitMode == com.himma.app.domain.model.WeightUnitMode.STACK_PLATES -> {
+                            val platesVal = set.weightKg ?: 0.0
+                            val platesStr = if (platesVal % 1.0 == 0.0) platesVal.toInt().toString() else platesVal.toString()
+                            val r = set.reps?.toString() ?: "0"
+                            val platesLabel = stringResource(id = R.string.analytics_plates_suffix, platesStr)
+                            "#${idx + 1}  •  $platesLabel × $r"
+                        }
+                        else -> {
+                            val wVal = set.weightKg?.let { WeightUnit.toDisplayWeight(it, unit) } ?: 0.0
+                            val w = if (wVal % 1.0 == 0.0) wVal.toInt().toString() else wVal.toString()
+                            val r = set.reps?.toString() ?: "0"
+                            "#${idx + 1}  •  $w $unitLabel × $r"
+                        }
+                    }
+                    val extras = buildList {
+                        if (set.setType != com.himma.app.domain.model.SetType.NORMAL) {
+                            val typeRes = when (set.setType) {
+                                com.himma.app.domain.model.SetType.NORMAL -> R.string.set_type_normal
+                                com.himma.app.domain.model.SetType.WARMUP -> R.string.set_type_warmup
+                                com.himma.app.domain.model.SetType.DROP_SET -> R.string.set_type_drop_set
+                                com.himma.app.domain.model.SetType.FAILURE -> R.string.set_type_failure
+                            }
+                            add(stringResource(id = typeRes))
+                        }
+                        set.rpe?.let { rpeVal ->
+                            val rpeStr = if (rpeVal % 1.0 == 0.0) rpeVal.toInt().toString() else rpeVal.toString()
+                            add(stringResource(id = R.string.workout_rpe_chip_value, rpeStr))
+                        }
+                    }.joinToString(" • ")
+                    val lineText = if (extras.isNotEmpty()) "$summaryText ($extras)" else summaryText
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "#${idx + 1}  •  $w $unitLabel × $r",
+                            text = lineText,
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         if (set.isPr) {

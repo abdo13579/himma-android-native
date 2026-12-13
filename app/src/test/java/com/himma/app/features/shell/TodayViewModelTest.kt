@@ -223,6 +223,7 @@ private class FakeTodayAnalyticsRepository : AnalyticsRepository {
     override fun observeExerciseWeightProgression(exerciseId: String): Flow<List<ProgressionPoint>> = MutableStateFlow(emptyList())
     override fun observeBodyWeightTrend(days: Int): Flow<List<BodyWeightEntry>> = MutableStateFlow(emptyList())
     override fun observeInsights(): Flow<List<ProgressiveInsight>> = MutableStateFlow(emptyList())
+    override fun observeInsights(weightUnit: com.himma.app.domain.model.WeightUnit): Flow<List<ProgressiveInsight>> = observeInsights()
     override suspend fun logBodyWeight(weightKg: Double, recordedAt: Long) = Unit
     override suspend fun deleteBodyWeight(id: String) = Unit
     override suspend fun deleteWorkout(workoutId: String) = Unit

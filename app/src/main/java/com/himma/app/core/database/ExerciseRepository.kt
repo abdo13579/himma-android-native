@@ -127,13 +127,22 @@ class RoomExerciseRepository @Inject constructor(
         equipmentFilter: EquipmentType?,
     ): Flow<List<Exercise>> {
         val trimmed = query.trim()
-        val normalizedArabic = ArabicTextNormalizer.normalize(trimmed)
+        val escapedQuery = escapeLikeWildcards(trimmed)
+        val normalizedArabic = escapeLikeWildcards(ArabicTextNormalizer.normalize(trimmed))
         return exerciseDao.observeExercises(
-            query = trimmed,
+            query = escapedQuery,
             normalizedQuery = normalizedArabic,
             muscleFilter = muscleFilter?.name,
             equipmentFilter = equipmentFilter?.name,
         ).map { list -> list.map { it.toDomain() } }
+    }
+
+    private fun escapeLikeWildcards(value: String): String {
+        if (value.isEmpty()) return value
+        return value
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
     }
 
     override fun observeExerciseById(id: String): Flow<Exercise?> {

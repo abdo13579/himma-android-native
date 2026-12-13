@@ -77,7 +77,10 @@ fun TrendLineChart(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Max: $maxText",
+                text = androidx.compose.ui.res.stringResource(
+                    id = com.himma.app.R.string.analytics_chart_max_label,
+                    maxText,
+                ),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -88,7 +91,10 @@ fun TrendLineChart(
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = "Min: $minText",
+                text = androidx.compose.ui.res.stringResource(
+                    id = com.himma.app.R.string.analytics_chart_min_label,
+                    minText,
+                ),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

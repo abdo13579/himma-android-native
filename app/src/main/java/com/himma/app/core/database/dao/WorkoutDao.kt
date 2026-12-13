@@ -176,7 +176,14 @@ interface WorkoutDao {
     @Query("UPDATE workouts SET notes = :notes WHERE id = :workoutId")
     suspend fun updateNotes(workoutId: String, notes: String)
 
-    @Query("UPDATE workout_sets SET weight_unit_mode = :mode WHERE workout_id = :workoutId AND exercise_id = :exerciseId AND exercise_order = :exerciseOrder")
+    @Query(
+        """
+        UPDATE workout_sets
+        SET weight_unit_mode = :mode,
+            weight_kg = CASE WHEN is_completed = 0 THEN NULL ELSE weight_kg END
+        WHERE workout_id = :workoutId AND exercise_id = :exerciseId AND exercise_order = :exerciseOrder
+        """,
+    )
     suspend fun updateWeightUnitModeForExerciseOrder(
         workoutId: String,
         exerciseId: String,

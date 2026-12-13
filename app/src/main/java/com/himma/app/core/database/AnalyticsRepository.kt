@@ -14,6 +14,7 @@ import com.himma.app.domain.model.MuscleVolumeDistribution
 import com.himma.app.domain.model.PersonalRecord
 import com.himma.app.domain.model.ProgressionPoint
 import com.himma.app.domain.model.ProgressiveInsight
+import com.himma.app.domain.model.WeightUnit
 import com.himma.app.domain.model.WeightUnitMode
 import com.himma.app.domain.model.WorkoutHistorySummary
 import com.himma.app.domain.model.WorkoutSession
@@ -44,6 +45,8 @@ interface AnalyticsRepository {
     fun observeBodyWeightTrend(days: Int): Flow<List<BodyWeightEntry>>
 
     fun observeInsights(): Flow<List<ProgressiveInsight>>
+
+    fun observeInsights(weightUnit: WeightUnit): Flow<List<ProgressiveInsight>>
 
     suspend fun logBodyWeight(weightKg: Double, recordedAt: Long = System.currentTimeMillis())
 
@@ -141,7 +144,9 @@ class RoomAnalyticsRepository @Inject constructor(
         }
     }
 
-    override fun observeInsights(): Flow<List<ProgressiveInsight>> {
+    override fun observeInsights(): Flow<List<ProgressiveInsight>> = observeInsights(WeightUnit.KG)
+
+    override fun observeInsights(weightUnit: WeightUnit): Flow<List<ProgressiveInsight>> {
         val weeklyDistributionFlow = observeMuscleVolumeDistribution(days = 7)
         val prsFlow = observeAllPersonalRecords()
         val historyFlow = observeWorkoutHistory()
@@ -153,8 +158,11 @@ class RoomAnalyticsRepository @Inject constructor(
                 val exEntity = exerciseDao.getByIdOnce(pr.exerciseId) ?: return@forEach
                 val recentSets = workoutDao.getRecentCompletedSetsForExercise(pr.exerciseId)
                     .map { it.toDomain() }
-                    .filter { it.weightUnitMode != WeightUnitMode.STACK_PLATES }
-                    .asReversed()
+                    .filter {
+                        it.weightUnitMode != WeightUnitMode.STACK_PLATES &&
+                            it.setType != com.himma.app.domain.model.SetType.WARMUP
+                    }
+                    .sortedWith(compareBy({ it.completedAt ?: 0L }, { it.setIndex }))
                 topExercisesMap[exEntity.toDomain()] = recentSets
             }
             if (history.isEmpty() && prs.isEmpty()) {
@@ -164,6 +172,7 @@ class RoomAnalyticsRepository @Inject constructor(
                     distributions = dists,
                     recentPrs = prs,
                     topExercisesWithSets = topExercisesMap,
+                    weightUnit = weightUnit,
                 )
             }
         }
@@ -204,17 +213,31 @@ class RoomAnalyticsRepository @Inject constructor(
                     } else {
                         var recomputed: PersonalRecord? = null
                         remainingSets.forEach { setEntity ->
+                            if (com.himma.app.domain.model.SetType.fromNameOrDefault(setEntity.setType) ==
+                                com.himma.app.domain.model.SetType.WARMUP
+                            ) {
+                                if (setEntity.isPr) {
+                                    workoutDao.upsertSet(setEntity.copy(isPr = false))
+                                }
+                                return@forEach
+                            }
                             val weight = setEntity.weightKg ?: return@forEach
                             val reps = setEntity.reps ?: return@forEach
                             if (weight > 0.0 && reps > 0) {
-                                recomputed = BrzyckiMath.updateRecord(
-                                    existing = recomputed,
-                                    exerciseId = exerciseId,
-                                    weightKg = weight,
-                                    reps = reps,
-                                    achievedAt = setEntity.completedAt ?: System.currentTimeMillis(),
-                                    workoutId = setEntity.workoutId,
-                                )
+                                val broke = BrzyckiMath.isSetPersonalRecord(weight, reps, recomputed)
+                                if (setEntity.isPr != broke) {
+                                    workoutDao.upsertSet(setEntity.copy(isPr = broke))
+                                }
+                                if (broke) {
+                                    recomputed = BrzyckiMath.updateRecord(
+                                        existing = recomputed,
+                                        exerciseId = exerciseId,
+                                        weightKg = weight,
+                                        reps = reps,
+                                        achievedAt = setEntity.completedAt ?: System.currentTimeMillis(),
+                                        workoutId = setEntity.workoutId,
+                                    )
+                                }
                             }
                         }
                         val finalRecord = recomputed
@@ -244,20 +267,30 @@ class RoomAnalyticsRepository @Inject constructor(
         withContext(Dispatchers.IO) {
             database.withTransaction {
                 val relation = workoutDao.getWorkoutByIdOnce(workoutId) ?: return@withTransaction 0
-                val completedSets = relation.sets
-                    .map { it.set }
+                val allSets = relation.sets.map { it.set }
+                val completedWorkingSets = allSets
                     .filter {
                         it.isCompleted &&
+                            com.himma.app.domain.model.SetType.fromNameOrDefault(it.setType) !=
+                            com.himma.app.domain.model.SetType.WARMUP &&
                             WeightUnitMode.fromNameOrDefault(it.weightUnitMode) != WeightUnitMode.STACK_PLATES &&
                             (it.weightKg ?: 0.0) > 0.0 &&
                             (it.reps ?: 0) > 0
                     }
                     .sortedWith(compareBy({ it.exerciseOrder }, { it.setIndex }))
 
-                if (completedSets.isEmpty()) return@withTransaction 0
+                // Clear stale isPr flags on sets that are no longer eligible (e.g., WARMUP, uncompleted, or stack plates)
+                val eligibleIds = completedWorkingSets.map { it.id }.toSet()
+                allSets.forEach { setEntity ->
+                    if (setEntity.isPr && setEntity.id !in eligibleIds) {
+                        workoutDao.upsertSet(setEntity.copy(isPr = false))
+                    }
+                }
+
+                if (completedWorkingSets.isEmpty()) return@withTransaction 0
 
                 var totalNewPrSets = 0
-                val setsByExercise = completedSets.groupBy { it.exerciseId }
+                val setsByExercise = completedWorkingSets.groupBy { it.exerciseId }
 
                 setsByExercise.forEach { (exerciseId, exerciseSets) ->
                     val existingEntity = analyticsDao.getPersonalRecordForExercise(exerciseId)
@@ -296,6 +329,8 @@ class RoomAnalyticsRepository @Inject constructor(
                                 achievedAt = setEntity.completedAt ?: System.currentTimeMillis(),
                                 workoutId = workoutId,
                             )
+                        } else if (setEntity.isPr) {
+                            workoutDao.upsertSet(setEntity.copy(isPr = false))
                         }
                     }
 

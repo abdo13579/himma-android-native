@@ -42,10 +42,17 @@ enum class WeightUnit(val code: String) {
         fun parseOptionalPositiveWeight(rawInput: String): Result<Double?> {
             val trimmed = rawInput.trim()
             if (trimmed.isEmpty()) return Result.success(null)
-            val normalized = trimmed
-                .replace('٫', '.')
-                .replace(',', '.')
-            val parsed = normalized.toDoubleOrNull()
+            val normalizedDigits = buildString(trimmed.length) {
+                for (ch in trimmed) {
+                    when (ch) {
+                        in '٠'..'٩' -> append(('0'.code + (ch.code - '٠'.code)).toChar())
+                        in '۰'..'۹' -> append(('0'.code + (ch.code - '۰'.code)).toChar())
+                        '٫', ',' -> append('.')
+                        else -> append(ch)
+                    }
+                }
+            }
+            val parsed = normalizedDigits.toDoubleOrNull()
             return if (parsed != null && parsed.isFinite() && parsed > 0.0 && parsed <= 500.0) {
                 Result.success(parsed)
             } else {

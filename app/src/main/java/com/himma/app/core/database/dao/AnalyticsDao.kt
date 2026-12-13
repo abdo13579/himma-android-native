@@ -113,6 +113,7 @@ interface AnalyticsDao {
         INNER JOIN exercises e ON e.id = ws.exercise_id
         WHERE w.is_completed = 1
           AND ws.is_completed = 1
+          AND ws.set_type != 'WARMUP'
           AND w.start_time >= :sinceTimestamp
         GROUP BY e.primary_muscle
         """
