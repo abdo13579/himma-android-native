@@ -164,6 +164,18 @@ interface WorkoutDao {
     )
     suspend fun getRecentCompletedSetsForExercise(exerciseId: String): List<WorkoutSetEntity>
 
+    @Query(
+        """
+        SELECT ws.* FROM workout_sets ws
+        INNER JOIN workouts w ON w.id = ws.workout_id
+        WHERE w.is_completed = 1
+          AND ws.exercise_id IN (:exerciseIds)
+          AND ws.is_completed = 1
+        ORDER BY w.start_time DESC, ws.set_index ASC
+        """
+    )
+    suspend fun getRecentCompletedSetsForExercises(exerciseIds: List<String>): List<WorkoutSetEntity>
+
     @Upsert
     suspend fun upsertWorkout(workout: WorkoutEntity)
 
@@ -172,6 +184,9 @@ interface WorkoutDao {
 
     @Upsert
     suspend fun upsertSet(set: WorkoutSetEntity)
+
+    @Upsert
+    suspend fun upsertSets(sets: List<WorkoutSetEntity>)
 
     @Query("UPDATE workouts SET notes = :notes WHERE id = :workoutId")
     suspend fun updateNotes(workoutId: String, notes: String)
@@ -213,6 +228,21 @@ interface WorkoutDao {
         """
     )
     suspend fun getCompletedWeightSetsForExerciseAsc(exerciseId: String): List<WorkoutSetEntity>
+
+    @Query(
+        """
+        SELECT ws.* FROM workout_sets ws
+        INNER JOIN workouts w ON w.id = ws.workout_id
+        WHERE w.is_completed = 1
+          AND ws.is_completed = 1
+          AND ws.exercise_id IN (:exerciseIds)
+          AND ws.weight_unit_mode != 'STACK_PLATES'
+          AND ws.weight_kg IS NOT NULL
+          AND ws.reps IS NOT NULL
+        ORDER BY w.start_time ASC, ws.exercise_order ASC, ws.set_index ASC
+        """
+    )
+    suspend fun getCompletedWeightSetsForExercisesAsc(exerciseIds: List<String>): List<WorkoutSetEntity>
 
     @Query("DELETE FROM workouts WHERE id = :workoutId")
     suspend fun deleteWorkoutById(workoutId: String)

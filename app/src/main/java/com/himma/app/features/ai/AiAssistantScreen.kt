@@ -1,5 +1,6 @@
 package com.himma.app.features.ai
 
+import com.himma.app.core.theme.HimmaIcons
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -26,17 +27,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.AddComment
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -146,7 +140,7 @@ fun AiAssistantScreen(
                     modifier = Modifier.heightIn(min = 40.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.History,
+                        imageVector = HimmaIcons.Rounded.History,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
                     )
@@ -161,7 +155,7 @@ fun AiAssistantScreen(
                     modifier = Modifier.size(44.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.AddComment,
+                        imageVector = HimmaIcons.Rounded.AddComment,
                         contentDescription = stringResource(id = R.string.ai_new_chat),
                         tint = MaterialTheme.colorScheme.primary,
                     )
@@ -346,7 +340,7 @@ fun AiAssistantScreen(
                     modifier = Modifier.size(52.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Stop,
+                        imageVector = HimmaIcons.Rounded.Stop,
                         contentDescription = stringResource(id = R.string.ai_stop),
                     )
                 }
@@ -410,7 +404,7 @@ private fun ConversationsSheetContent(
                 modifier = Modifier.heightIn(min = 44.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.AddComment,
+                    imageVector = HimmaIcons.Rounded.AddComment,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                 )
@@ -480,7 +474,7 @@ private fun ConversationsSheetContent(
                                 modifier = Modifier.size(44.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    imageVector = HimmaIcons.Rounded.DeleteOutline,
                                     contentDescription = stringResource(id = R.string.ai_delete_conversation),
                                     tint = MaterialTheme.colorScheme.error,
                                 )
@@ -507,7 +501,7 @@ private fun AiNotConfiguredCard(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Icon(
-                imageVector = Icons.Rounded.AutoAwesome,
+                imageVector = HimmaIcons.Rounded.AutoAwesome,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(40.dp),
@@ -557,7 +551,7 @@ private fun AiEmptyPromptsView(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Icon(
-            imageVector = Icons.Rounded.AutoAwesome,
+            imageVector = HimmaIcons.Rounded.AutoAwesome,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(36.dp),
@@ -643,7 +637,7 @@ private fun AiMessageBubble(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.CheckCircleOutline,
+                                        imageVector = HimmaIcons.Rounded.CheckCircleOutline,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(16.dp),
@@ -705,7 +699,7 @@ private fun AiMessageBubble(
                     },
                     leadingIcon = {
                         Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
+                            imageVector = HimmaIcons.Rounded.DeleteOutline,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.error,
                         )
@@ -740,7 +734,7 @@ private fun AiConfirmationCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.WarningAmber,
+                    imageVector = HimmaIcons.Rounded.WarningAmber,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.error,
                 )

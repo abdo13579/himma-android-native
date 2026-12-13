@@ -59,6 +59,9 @@ interface ExerciseDao {
     @Query("SELECT * FROM exercises WHERE id = :id LIMIT 1")
     suspend fun getByIdOnce(id: String): ExerciseEntity?
 
+    @Query("SELECT * FROM exercises WHERE id IN (:ids)")
+    suspend fun getByIdsOnce(ids: List<String>): List<ExerciseEntity>
+
     @Query("SELECT COUNT(*) FROM exercises WHERE is_custom = 0 AND is_deleted = 0")
     suspend fun countSeedExercises(): Int
 

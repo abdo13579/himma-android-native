@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -97,18 +98,35 @@ class AnalyticsViewModel @Inject constructor(
     private val _events = MutableSharedFlow<AnalyticsEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<AnalyticsEvent> = _events.asSharedFlow()
 
+    private val sharedSharing = SharingStarted.WhileSubscribed(5_000)
+
+    private val preferencesFlow = preferencesRepository.preferences
+        .shareIn(viewModelScope, sharedSharing, replay = 1)
     private val allExercisesFlow = exerciseRepository.observeExercises(
         query = "",
         muscleFilter = null,
         equipmentFilter = null,
-    )
+    ).shareIn(viewModelScope, sharedSharing, replay = 1)
     private val personalRecordsFlow = analyticsRepository.observeAllPersonalRecords()
+        .shareIn(viewModelScope, sharedSharing, replay = 1)
     private val historyFlow = analyticsRepository.observeWorkoutHistory()
+        .shareIn(viewModelScope, sharedSharing, replay = 1)
     private val muscleDistFlow = analyticsRepository.observeMuscleVolumeDistribution(days = 7)
-    private val insightsFlow = preferencesRepository.preferences
-        .map { it.weightUnit }
-        .distinctUntilChanged()
-        .flatMapLatest { unit -> analyticsRepository.observeInsights(unit) }
+        .shareIn(viewModelScope, sharedSharing, replay = 1)
+
+    private val insightsFlow: Flow<List<ProgressiveInsight>> = combine(
+        muscleDistFlow,
+        personalRecordsFlow,
+        historyFlow.map { it.isNotEmpty() }.distinctUntilChanged(),
+        preferencesFlow.map { it.weightUnit }.distinctUntilChanged(),
+    ) { dists, prs, hasHistory, unit ->
+        analyticsRepository.computeInsights(
+            distributions = dists,
+            recentPrs = prs,
+            hasHistory = hasHistory,
+            weightUnit = unit,
+        )
+    }
 
     private val activeExerciseIdFlow: Flow<String?> = combine(
         selection.map { it.selectedExerciseId }.distinctUntilChanged(),
@@ -118,7 +136,7 @@ class AnalyticsViewModel @Inject constructor(
         selectedId
             ?: prs.firstOrNull()?.exerciseId
             ?: exercises.firstOrNull()?.id
-    }.distinctUntilChanged()
+    }.distinctUntilChanged().shareIn(viewModelScope, sharedSharing, replay = 1)
 
     private val progressionPointsFlow: Flow<List<ProgressionPoint>> = combine(
         activeExerciseIdFlow,
@@ -148,12 +166,13 @@ class AnalyticsViewModel @Inject constructor(
 
     val uiState: StateFlow<AnalyticsUiState> = combine(
         selection,
-        preferencesRepository.preferences,
+        preferencesFlow,
         historyFlow,
         personalRecordsFlow,
         muscleDistFlow,
         insightsFlow,
         allExercisesFlow,
+        activeExerciseIdFlow,
         progressionPointsFlow,
         allBodyWeightsFlow,
         selectedWorkoutDetailFlow,
@@ -166,9 +185,10 @@ class AnalyticsViewModel @Inject constructor(
         val dist = values[4] as List<MuscleVolumeDistribution>
         val insights = values[5] as List<ProgressiveInsight>
         val exercises = values[6] as List<Exercise>
-        val progression = values[7] as List<ProgressionPoint>
-        val allBodyWeights = values[8] as List<BodyWeightEntry>
-        val detail = values[9] as WorkoutSession?
+        val resolvedExId = values[7] as String?
+        val progression = values[8] as List<ProgressionPoint>
+        val allBodyWeights = values[9] as List<BodyWeightEntry>
+        val detail = values[10] as WorkoutSession?
 
         val latestWeightKg = allBodyWeights.maxByOrNull { it.recordedAt }?.weightKg
         val filteredBodyWeights = if (sel.bodyWeightDays <= 0) {
@@ -178,9 +198,6 @@ class AnalyticsViewModel @Inject constructor(
             allBodyWeights.filter { it.recordedAt >= cutoff }
         }
 
-        val resolvedExId = sel.selectedExerciseId
-            ?: prs.firstOrNull()?.exerciseId
-            ?: exercises.firstOrNull()?.id
         val selectedEx = exercises.firstOrNull { it.id == resolvedExId }
 
         AnalyticsUiState(
@@ -255,8 +272,7 @@ class AnalyticsViewModel @Inject constructor(
     fun deleteBodyWeight(id: String) {
         viewModelScope.launch {
             analyticsRepository.deleteBodyWeight(id)
-            val remaining = analyticsRepository.observeBodyWeightTrend(days = 0).first()
-            val latestKg = remaining.maxByOrNull { it.recordedAt }?.weightKg
+            val latestKg = analyticsRepository.getLatestBodyWeightKg()
             val currentName = profileRepository.profile.first()?.displayName.orEmpty()
             profileRepository.saveProfile(displayName = currentName, bodyWeightKg = latestKg)
             _events.emit(AnalyticsEvent.BodyWeightDeleted)

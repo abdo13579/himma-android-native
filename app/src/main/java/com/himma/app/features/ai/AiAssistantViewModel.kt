@@ -95,10 +95,11 @@ class AiAssistantViewModel @Inject constructor(
             cryptoStorage.hasApiKeyFlow,
             sendingConversationIds,
             pendingContext,
-        ) { prefs, hasKey, sendingIds, pending ->
-            Quad(prefs, hasKey, sendingIds, pending)
+            needsSettingsAttention,
+        ) { prefs, hasKey, sendingIds, pending, attention ->
+            Quint(prefs, hasKey, sendingIds, pending, attention)
         },
-    ) { (convId, convs, msgs), (prefs, hasKey, sendingIds, pending) ->
+    ) { (convId, convs, msgs), (prefs, hasKey, sendingIds, pending, attention) ->
         AiAssistantUiState(
             activeConversationId = convId,
             conversations = convs,
@@ -112,7 +113,7 @@ class AiAssistantViewModel @Inject constructor(
             ),
             isSending = convId in sendingIds,
             pendingConfirmation = pending?.takeIf { it.conversationId == convId }?.confirmation,
-            needsSettingsAttention = needsSettingsAttention.value || !hasKey,
+            needsSettingsAttention = attention || !hasKey,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -535,7 +536,13 @@ class AiAssistantViewModel @Inject constructor(
         }
     }
 
-    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+    private data class Quint<A, B, C, D, E>(
+        val first: A,
+        val second: B,
+        val third: C,
+        val fourth: D,
+        val fifth: E,
+    )
 
     private companion object {
         const val MAX_HISTORY_MESSAGES = 20

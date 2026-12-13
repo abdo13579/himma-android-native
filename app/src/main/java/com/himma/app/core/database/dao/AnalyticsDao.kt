@@ -5,13 +5,9 @@ import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
-import androidx.room.Relation
-import androidx.room.Transaction
 import androidx.room.Upsert
 import com.himma.app.core.database.entity.BodyWeightEntity
-import com.himma.app.core.database.entity.ExerciseEntity
 import com.himma.app.core.database.entity.PersonalRecordEntity
-import com.himma.app.domain.model.BodyWeightEntry
 import com.himma.app.domain.model.PersonalRecord
 import com.himma.app.domain.model.WorkoutHistorySummary
 import kotlinx.coroutines.flow.Flow
@@ -19,17 +15,14 @@ import kotlinx.coroutines.flow.Flow
 data class PersonalRecordWithExercise(
     @Embedded
     val pr: PersonalRecordEntity,
-    @Relation(
-        parentColumn = "exercise_id",
-        entityColumn = "id",
-    )
-    val exercise: ExerciseEntity?,
+    val exerciseNameAr: String,
+    val exerciseNameEn: String,
 ) {
     fun toDomain(): PersonalRecord = PersonalRecord(
         id = pr.id,
         exerciseId = pr.exerciseId,
-        exerciseNameAr = exercise?.nameAr.orEmpty(),
-        exerciseNameEn = exercise?.nameEn.orEmpty(),
+        exerciseNameAr = exerciseNameAr,
+        exerciseNameEn = exerciseNameEn,
         maxWeightKg = pr.maxWeightKg,
         maxVolumeSetKg = pr.maxVolumeSetKg,
         estimated1rmKg = pr.estimated1rmKg,
@@ -55,10 +48,10 @@ data class ProgressionSetRow(
 @Dao
 interface AnalyticsDao {
 
-    @Transaction
     @Query(
         """
-        SELECT pr.* FROM personal_records pr
+        SELECT pr.*, e.name_ar AS exerciseNameAr, e.name_en AS exerciseNameEn
+        FROM personal_records pr
         INNER JOIN exercises e ON e.id = pr.exercise_id
         ORDER BY pr.achieved_at DESC
         """
@@ -67,6 +60,9 @@ interface AnalyticsDao {
 
     @Query("SELECT * FROM personal_records WHERE exercise_id = :exerciseId LIMIT 1")
     suspend fun getPersonalRecordForExercise(exerciseId: String): PersonalRecordEntity?
+
+    @Query("SELECT * FROM personal_records WHERE exercise_id IN (:exerciseIds)")
+    suspend fun getPersonalRecordsForExercises(exerciseIds: List<String>): List<PersonalRecordEntity>
 
     @Query("SELECT * FROM personal_records")
     suspend fun getAllPersonalRecordsOnce(): List<PersonalRecordEntity>
@@ -83,9 +79,12 @@ interface AnalyticsDao {
     @Query("DELETE FROM personal_records WHERE exercise_id = :exerciseId")
     suspend fun deletePersonalRecordForExercise(exerciseId: String)
 
+    @Query("DELETE FROM personal_records WHERE exercise_id IN (:exerciseIds)")
+    suspend fun deletePersonalRecordsForExercises(exerciseIds: List<String>)
+
     @Query(
         """
-        SELECT 
+        SELECT
             w.id AS id,
             w.routine_id AS routineId,
             w.title AS title,
@@ -93,10 +92,12 @@ interface AnalyticsDao {
             w.end_time AS endTime,
             w.duration_seconds AS durationSeconds,
             w.total_volume_kg AS totalVolumeKg,
-            (SELECT COUNT(*) FROM workout_sets ws WHERE ws.workout_id = w.id AND ws.is_completed = 1) AS completedSetsCount,
-            (SELECT COUNT(*) FROM workout_sets ws WHERE ws.workout_id = w.id AND ws.is_pr = 1) AS prCount
+            COALESCE(SUM(CASE WHEN ws.is_completed = 1 THEN 1 ELSE 0 END), 0) AS completedSetsCount,
+            COALESCE(SUM(CASE WHEN ws.is_pr = 1 THEN 1 ELSE 0 END), 0) AS prCount
         FROM workouts w
+        LEFT JOIN workout_sets ws ON ws.workout_id = w.id
         WHERE w.is_completed = 1
+        GROUP BY w.id
         ORDER BY w.start_time DESC
         """
     )

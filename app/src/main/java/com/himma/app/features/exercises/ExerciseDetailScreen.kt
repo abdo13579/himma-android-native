@@ -1,5 +1,6 @@
 package com.himma.app.features.exercises
 
+import com.himma.app.core.theme.HimmaIcons
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -28,10 +29,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.FitnessCenter
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -328,7 +326,7 @@ fun ExerciseDetailContent(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = if (exercise.exerciseType == ExerciseType.TIME) Icons.Rounded.Timer else Icons.Rounded.FitnessCenter,
+                                        imageVector = if (exercise.exerciseType == ExerciseType.TIME) HimmaIcons.Rounded.Timer else HimmaIcons.Rounded.FitnessCenter,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onPrimary,
                                         modifier = Modifier.size(16.dp),
@@ -598,7 +596,7 @@ private fun ExerciseMediaShowcaseCard(
                     modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
-                        imageVector = if (isAnimating) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        imageVector = if (isAnimating) HimmaIcons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = stringResource(
                             id = if (isAnimating) R.string.exercise_detail_pause else R.string.exercise_detail_play,
                         ),

@@ -1,5 +1,6 @@
 package com.himma.app.features.routines
 
+import com.himma.app.core.theme.HimmaIcons
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,10 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ListAlt
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -227,7 +225,7 @@ private fun RoutineCard(
                         DropdownMenuItem(
                             text = { Text(stringResource(id = R.string.routines_duplicate)) },
                             leadingIcon = {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = null)
+                                Icon(HimmaIcons.Rounded.ContentCopy, contentDescription = null)
                             },
                             onClick = {
                                 menuExpanded = false
@@ -243,7 +241,7 @@ private fun RoutineCard(
                             },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    imageVector = HimmaIcons.Rounded.DeleteOutline,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.error,
                                 )
@@ -389,7 +387,7 @@ private fun EmptyRoutinesState(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(
-            imageVector = Icons.AutoMirrored.Rounded.ListAlt,
+            imageVector = HimmaIcons.AutoMirroredRounded.ListAlt,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(64.dp),

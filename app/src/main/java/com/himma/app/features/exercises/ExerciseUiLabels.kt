@@ -1,12 +1,8 @@
 package com.himma.app.features.exercises
 
+import com.himma.app.core.theme.HimmaIcons
 import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccessibilityNew
-import androidx.compose.material.icons.rounded.FitnessCenter
-import androidx.compose.material.icons.rounded.Height
-import androidx.compose.material.icons.rounded.PrecisionManufacturing
-import androidx.compose.material.icons.rounded.SportsGymnastics
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.himma.app.R
 import com.himma.app.domain.model.EquipmentType
@@ -40,10 +36,10 @@ fun EquipmentType.labelRes(): Int = when (this) {
 }
 
 fun EquipmentType.icon(): ImageVector = when (this) {
-    EquipmentType.BARBELL -> Icons.Rounded.FitnessCenter
-    EquipmentType.DUMBBELL -> Icons.Rounded.SportsGymnastics
-    EquipmentType.CABLE -> Icons.Rounded.Height
-    EquipmentType.MACHINE -> Icons.Rounded.PrecisionManufacturing
-    EquipmentType.BODYWEIGHT -> Icons.Rounded.AccessibilityNew
-    EquipmentType.OTHER -> Icons.Rounded.FitnessCenter
+    EquipmentType.BARBELL -> HimmaIcons.Rounded.FitnessCenter
+    EquipmentType.DUMBBELL -> HimmaIcons.Rounded.SportsGymnastics
+    EquipmentType.CABLE -> HimmaIcons.Rounded.Height
+    EquipmentType.MACHINE -> HimmaIcons.Rounded.PrecisionManufacturing
+    EquipmentType.BODYWEIGHT -> HimmaIcons.Rounded.AccessibilityNew
+    EquipmentType.OTHER -> HimmaIcons.Rounded.FitnessCenter
 }

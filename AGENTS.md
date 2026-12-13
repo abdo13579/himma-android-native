@@ -16,7 +16,7 @@ Guidance for AI coding agents working in this repository.
 ## 2. Project Overview & Open-Source Principles
 
 - **App Name:** هِمّة | Himma (`com.himma.fitness`, namespace `com.himma.app`)
-- **Current Version:** `v1.5.1` (versionCode 13)
+- **Current Version:** `v1.5.2` (versionCode 14)
 - **Distribution Channels & Product Flavors (`distribution` dimension):**
   Both flavors share `applicationId = "com.himma.fitness"` and identical core features/data schema:
   - **`github` flavor** ([GitHub Releases](https://github.com/abdo13579/himma-android-native/releases)): Standalone APK distribution with `BuildConfig.SUPPORTS_IN_APP_UPDATES = true` and `REQUEST_INSTALL_PACKAGES` declared in `app/src/github/AndroidManifest.xml` for in-app release checks and APK installation.
@@ -30,14 +30,16 @@ Guidance for AI coding agents working in this repository.
 
 ## 3. Tech Stack & Dependencies
 
-- **Language & UI:** Kotlin `2.0.21`, Jetpack Compose (BOM `2024.12.01`), Material Design 3 (`material3`, `material-icons-extended`)
-- **Build System:** Gradle `8.11.1` (Kotlin DSL + `./gradlew`), Android Gradle Plugin (AGP) `8.7.3`, KSP `2.0.21-1.0.27`
+- **Language & UI:** Kotlin `2.1.20`, Jetpack Compose (BOM `2025.05.00`), Material Design 3 (`material3`, `material-icons-core` + local `HimmaIcons.kt` subset)
+- **Build System:** Gradle `8.11.1` (Kotlin DSL + `./gradlew`), Android Gradle Plugin (AGP) `8.10.1`, KSP `2.1.20-2.0.1`
+- **Release Optimization:** R8 code shrinking/obfuscation (`isMinifyEnabled = true`) + resource shrinking (`isShrinkResources = true`) with explicit rules in `app/proguard-rules.pro`
 - **SDK Targets:** `minSdk = 26` (Android 8.0 Oreo), `compileSdk = 36`, `targetSdk = 36` (Android 16), Java/Kotlin JVM target `17`
-- **Architecture & DI:** Clean Architecture + MVVM + Hilt (`2.52`) + Navigation Compose (`2.8.5`)
-- **Persistence:** Room (`2.6.1`, `DATABASE_VERSION = 11`, schema exported to `app/schemas/`) + DataStore Preferences (`1.1.1`)
+- **Architecture & DI:** Clean Architecture + MVVM + Hilt (`2.56.2`) + Navigation Compose (`2.8.5`)
+- **Persistence:** Room (`2.7.1`, `DATABASE_VERSION = 13`, schema exported to `app/schemas/`) + DataStore Preferences (`1.1.1`)
 - **Background Tasks & Services:** AndroidX WorkManager (`2.10.0`) + Hilt Work (`1.2.0`), `ForegroundService` (`RestTimerForegroundService`)
 - **Media & Serialization:** Coil Compose (`2.7.0`) for local 2-frame WebP demo assets, Kotlinx Serialization JSON (`1.7.3`)
 - **Localization & Splash:** `AppCompatActivity` (`androidx.appcompat:1.7.0`), `AppCompatDelegate.setApplicationLocales()`, `androidx.core:core-splashscreen:1.0.1`
+- **CI & Testing:** JUnit 4 + Kotlinx Coroutines Test + Mockito (`libs.mockito.core`), Room `MigrationTestHelper` in `app/src/androidTest/`, and GitHub Actions CI (`.github/workflows/ci.yml`)
 
 ---
 
@@ -49,23 +51,32 @@ Base package: `app/src/main/java/com/himma/app/`
 - `core/theme/`:
   - `Color.kt`: AMOLED Dark-First emerald palette (`#22C55E` / `#16A34A` on `#000000` / `#111816`), Dark, Light, System, and Frost (`#38BDF8` / `#2DD4BF` on `#060B12`).
   - `Shape.kt`: Custom Material 3 shapes (capsules, pills, rounded container cards).
-  - `Type.kt`: Bundled typography (`IBM Plex Sans Arabic` and `Inter` in `res/font/`).
+  - `Type.kt`: Bundled typography (`IBM Plex Sans Arabic` and Latin-subset variable `Inter` in `res/font/`).
   - `Theme.kt`: `HimmaTheme` enforcing RTL/LTR layout direction and dynamic/color palette switching.
+  - `HimmaIcons.kt`: Lightweight local `ImageVector` definitions for the 40 extended Material icons used by Himma (eliminating `material-icons-extended`).
+- `core/ui/`:
+  - `ExercisePickerBottomSheet.kt`: Unified single/multi-select exercise picker bottom sheet shared across Routine Editor, Active Workout, and Analytics.
 - `core/database/`:
-  - `HimmaDatabase.kt`: Room database (`DATABASE_VERSION = 11`) with an explicit, non-destructive `MIGRATIONS` array (`MIGRATION_1_2` through `MIGRATION_10_11`).
-  - `entity/`: `UserProfileEntity`, `ExerciseEntity`, `RoutineEntity`, `RoutineExerciseEntity`, `WeeklyScheduleEntity`, `WorkoutEntity`, `WorkoutSetEntity`, `PersonalRecordEntity`, `BodyWeightEntity`.
-  - `dao/`: `UserProfileDao`, `ExerciseDao`, `RoutineDao`, `WeeklyScheduleDao`, `WorkoutDao`, `AnalyticsDao`.
+  - `HimmaDatabase.kt`: Room database (`DATABASE_VERSION = 13`) with an explicit, non-destructive `MIGRATIONS` array (`MIGRATION_1_2` through `MIGRATION_12_13`), verified by `HimmaDatabaseMigrationTest` in `app/src/androidTest/`.
+  - `entity/`: `UserProfileEntity`, `ExerciseEntity`, `RoutineEntity`, `RoutineExerciseEntity`, `WeeklyScheduleEntity`, `WorkoutEntity`, `WorkoutSetEntity`, `PersonalRecordEntity`, `BodyWeightEntity`, `AiChatMessageEntity`, `AiConversationEntity`.
+  - `dao/`: `UserProfileDao`, `ExerciseDao`, `RoutineDao`, `WeeklyScheduleDao`, `WorkoutDao`, `AnalyticsDao`, `AiChatDao`.
   - Repositories: `UserProfileRepository`, `ExerciseRepository`, `RoutineRepository`, `WeeklyScheduleRepository`, `WorkoutRepository`, `AnalyticsRepository`, `ExerciseSeedLoader`.
+- `core/ai/` — Optional BYOK AI Fitness Coach:
+  - `AiApiClient.kt`: Direct client for Gemini, OpenAI, and Custom OpenAI-compatible endpoints (user brings their own API key).
+  - `AiCryptoStorage.kt`: Android Keystore-backed encrypted local storage for the user's API key.
+  - `AiChatRepository.kt`: Local Room persistence for AI conversations and messages.
+  - `AiWorkoutToolExecutor.kt`: Granular permission-gated tool execution (`read`, `create`, `edit`, `delete` with explicit confirmation for destructive actions).
 - `core/datastore/`:
-  - `UserPreferences.kt`, `UserPreferencesRepository.kt`: Stores app language, weight units, default rest interval, theme mode, animation toggle (`animationsEnabled`), week start day (`weekStartDay`), seed catalog version (`seedCatalogVersion`), auto-backup settings, and updater check toggle.
+  - `UserPreferences.kt`, `UserPreferencesRepository.kt`: Stores app language, weight units, default rest interval, theme mode, animation toggle (`animationsEnabled`), week start day (`weekStartDay`), seed catalog version (`seedCatalogVersion`), auto-backup settings, AI provider/model/permissions, and updater check toggle.
 - `core/backup/`:
   - `BackupRepository.kt`, `BackupSerializer.kt`: SAF-driven JSON export/import with **Smart Merge** and **Replace All** strategies.
   - `CsvWorkoutExporter.kt`: UTF-8 with BOM CSV export for Excel / Google Sheets compatibility.
   - `AutoBackupScheduler.kt`, `AutoBackupWorker.kt`: Periodic 24h snapshot backups via WorkManager.
 - `core/updater/`:
   - Flavor-isolated in-app GitHub release updater (`AppUpdateRepository`, `UpdateInstaller`, `SemVerHelper`), gated by `BuildConfig.SUPPORTS_IN_APP_UPDATES` (real implementations `GitHubAppUpdateRepository` / `GitHubUpdateInstaller` in `app/src/github/`; no-op implementations `StoreAppUpdateRepository` / `StoreUpdateInstaller` in `app/src/store/`).
-- **Flavor Source Sets (`app/src/github/`, `app/src/store/`):**
-  - Flavor-specific `AndroidManifest.xml` files: `app/src/github/AndroidManifest.xml` declares `INTERNET`, `REQUEST_INSTALL_PACKAGES`, and `FileProvider`; `app/src/store/AndroidManifest.xml` omits them completely for Play policy compliance.
+- **Manifest & Flavor Source Sets (`app/src/main/`, `app/src/github/`, `app/src/store/`):**
+  - `app/src/main/AndroidManifest.xml` declares `INTERNET` (used strictly for opt-in, user-initiated BYOK AI Coach requests and `github` flavor update checks), `FOREGROUND_SERVICE`, `POST_NOTIFICATIONS`, and `VIBRATE`.
+  - `app/src/github/AndroidManifest.xml` additionally declares `REQUEST_INSTALL_PACKAGES` and `FileProvider` for standalone APK updates; `app/src/store/AndroidManifest.xml` omits them for Google Play policy compliance.
   - UI & startup gating via `BuildConfig.SUPPORTS_IN_APP_UPDATES` in `SettingsScreen` and `TodayViewModel`.
 - `core/locale/`:
   - `LocaleHelper.kt`: Idempotent in-app language switching between Arabic (RTL) and English (LTR).
@@ -83,17 +94,18 @@ Base package: `app/src/main/java/com/himma/app/`
   - `Workout.kt`: Workout session, `WorkoutSet`, `SetType` (`NORMAL`, `WARMUP`, `DROP_SET`, `FAILURE`), Brzycki 1RM formula.
   - `Routine.kt`: Workout routine and target configuration models.
   - `Analytics.kt`: Progression metrics, volume distribution, 1RM progression data points.
-  - `UserProfile.kt`, `ThemeMode.kt`, `AppLanguage.kt`, `BackupModels.kt`.
+  - `UserProfile.kt`, `ThemeMode.kt`, `AppLanguage.kt`, `BackupModels.kt`, `AiModels.kt`.
 - `domain/text/`:
   - `ArabicTextNormalizer.kt`: Diacritic (tashkeel) stripping and normalization for Alef, Yaa, Taa-Marbuta.
 
 ### `features/` — UI & ViewModels (MVVM)
-- `shell/`: `HimmaAppShell`, `HimmaFloatingNavigationBar`, `HimmaDestination`, `TodayViewModel`, `PageContentEntrance` (two-stage choreographed motion).
+- `shell/`: `HimmaAppShell`, `HimmaFloatingNavigationBar`, `HimmaDestination`, `TodayViewModel`, `TodayScreen`, `WeeklyScheduleSection`, `DaySchedulePickerSheet`, `PageContentEntrance` (two-stage choreographed motion).
+- `ai/`: `AiAssistantScreen`, `AiAssistantViewModel`.
 - `exercises/`: `ExerciseLibraryScreen`, `ExerciseLibraryViewModel`, `ExerciseDetailScreen`, `ExerciseDetailViewModel`, `CustomExerciseScreen`, `CustomExerciseViewModel`, `ExerciseUiLabels`.
-- `routines/`: `RoutinesScreen`, `RoutinesViewModel`, `RoutineEditorScreen`, `RoutineEditorViewModel`.
-- `workout/`: `ActiveWorkoutScreen`, `ActiveWorkoutViewModel`, `WorkoutLauncherViewModel` (real-time progress bar, stack plates toggle, set re-indexing, previous set pre-fill).
-- `analytics/`: `AnalyticsScreen`, `AnalyticsViewModel`, `AnalyticsCharts` (Compose Canvas curves, muscle volume bars, body weight trends, PR ledger).
-- `settings/`: `SettingsScreen`, `SettingsViewModel`.
+- `routines/`: `RoutinesScreen`, `RoutinesViewModel`, `RoutineEditorScreen`, `RoutineHeaderFields`, `RoutineExerciseEditorCard`, `RoutineEditorViewModel`.
+- `workout/`: `ActiveWorkoutScreen`, `WorkoutExerciseCard`, `WorkoutSetRow`, `RestTimerFloatingBar`, `ActiveWorkoutViewModel`, `WorkoutLauncherViewModel`.
+- `analytics/`: `AnalyticsScreen`, `AnalyticsHistoryTab`, `AnalyticsPrLedgerTab`, `AnalyticsProgressionTab`, `AnalyticsBodyWeightTab`, `WorkoutDetailSheet`, `AnalyticsViewModel`, `AnalyticsCharts`.
+- `settings/`: `SettingsScreen`, `SettingsCards`, `SettingsDialogs`, `AiSettingsCard`, `SettingsViewModel`.
 - `onboarding/`: `OnboardingScreen`, `OnboardingViewModel`.
 
 ---
@@ -119,8 +131,8 @@ Base package: `app/src/main/java/com/himma/app/`
 
 4. **Offline-First & Zero-Telemetry:**
    - Do NOT add third-party analytics, crash trackers, ads, or hidden background telemetry.
-   - All core workout, routine, exercise, and analytics features must continue to work 100% offline. Any optional features or user-initiated actions that require network access must remain opt-in/explicitly triggered and must never degrade offline functionality.
-   - In-app GitHub release checks (`GitHubAppUpdateRepository`) remain strictly isolated to the `github` flavor (`BuildConfig.SUPPORTS_IN_APP_UPDATES == true`); the `store` flavor compiles with `StoreAppUpdateRepository` and declares no `INTERNET` permission.
+   - All core workout, routine, exercise, and analytics features must continue to work 100% offline. Any optional features or user-initiated actions that require network access (such as the BYOK AI Coach or `github` flavor release checks) must remain opt-in/explicitly triggered and must never degrade offline functionality.
+   - In-app GitHub release checks (`GitHubAppUpdateRepository`) remain strictly isolated to the `github` flavor (`BuildConfig.SUPPORTS_IN_APP_UPDATES == true`); the `store` flavor compiles with `StoreAppUpdateRepository` and declares no `REQUEST_INSTALL_PACKAGES` permission.
 
 5. **Gym Ergonomics & Accessibility:**
    - Interactive elements must maintain a touch target of $\ge 48\text{ dp}$.
