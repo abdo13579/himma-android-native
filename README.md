@@ -2,7 +2,7 @@
 
 <div align="center">
 
-![Version](https://img.shields.io/badge/Version-v1.5.0-16A34A?logo=github&logoColor=white)
+![Version](https://img.shields.io/badge/Version-v1.5.1-16A34A?logo=github&logoColor=white)
 [![Google Play](https://img.shields.io/badge/Google%20Play-Available-01875F?logo=googleplay&logoColor=white)](https://play.google.com/store/apps/details?id=com.himma.fitness)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Compose-BOM%202024.12.01-4285F4?logo=jetpackcompose&logoColor=white)

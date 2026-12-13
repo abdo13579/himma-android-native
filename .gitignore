@@ -28,3 +28,6 @@ keystore.properties
 captures/
 .cxx/
 .externalNativeBuild/
+
+# AI Agent local configuration
+.agents/
