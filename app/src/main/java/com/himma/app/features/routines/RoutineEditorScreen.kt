@@ -57,8 +57,10 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -150,6 +152,9 @@ fun RoutineEditorScreen(
         showDiscardChangesDialog = true
     }
 
+    val currentExercises by rememberUpdatedState(form.exercises)
+    val onMoveCallback by rememberUpdatedState(viewModel::moveExercise)
+
     LaunchedEffect(draggingItemId) {
         val activeId = draggingItemId ?: return@LaunchedEffect
         while (draggingItemId == activeId) {
@@ -214,9 +219,6 @@ fun RoutineEditorScreen(
             },
         )
     }
-
-    val currentExercises by rememberUpdatedState(form.exercises)
-    val onMoveCallback by rememberUpdatedState(viewModel::moveExercise)
 
     Scaffold(
         modifier = modifier.fillMaxSize(),

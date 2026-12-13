@@ -76,15 +76,11 @@ class RestTimerAlarmReceiver : BroadcastReceiver() {
             launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val contentText = if (exerciseName.isBlank()) {
-            context.getString(R.string.rest_timer_done_body_generic)
-        } else {
-            context.getString(R.string.rest_timer_done_body, exerciseName)
-        }
+        val label = exerciseName.ifBlank { context.getString(R.string.rest_timer_label) }
         val notification = NotificationCompat.Builder(context, RestTimerForegroundService.CHANNEL_COMPLETE)
             .setSmallIcon(R.drawable.ic_timer_notification)
-            .setContentTitle(context.getString(R.string.rest_timer_done_title))
-            .setContentText(contentText)
+            .setContentTitle(context.getString(R.string.rest_notif_done_title))
+            .setContentText(context.getString(R.string.rest_notif_done_body, label))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setAutoCancel(true)

@@ -105,6 +105,7 @@ class BrzyckiAndPrEngineTest {
             distributions = dist,
             recentPrs = listOf(pr),
             topExercisesWithSets = mapOf(benchEx to recentSets),
+            nowMillis = 2000L,
         )
 
         assertTrue(insights.any { it.type == InsightType.MUSCLE_IMBALANCE })

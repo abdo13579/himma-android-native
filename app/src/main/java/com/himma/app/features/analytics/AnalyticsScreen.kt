@@ -728,6 +728,38 @@ private fun BodyWeightTabContent(
     onRangeChange: (Int) -> Unit,
     onDeleteEntry: (String) -> Unit,
 ) {
+    var pendingDeleteEntryId by remember { mutableStateOf<String?>(null) }
+    if (pendingDeleteEntryId != null) {
+        val targetId = pendingDeleteEntryId!!
+        AlertDialog(
+            onDismissRequest = { pendingDeleteEntryId = null },
+            title = { Text(stringResource(id = R.string.analytics_body_weight_delete_title)) },
+            text = { Text(stringResource(id = R.string.analytics_body_weight_delete_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteEntryId = null
+                        onDeleteEntry(targetId)
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        text = stringResource(id = R.string.dialog_confirm_delete),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDeleteEntryId = null },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(id = R.string.exercise_cancel))
+                }
+            },
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -762,38 +794,6 @@ private fun BodyWeightTabContent(
                             fontWeight = FontWeight.Bold,
                         )
                     }
-                }
-
-                var pendingDeleteEntryId by remember { mutableStateOf<String?>(null) }
-                if (pendingDeleteEntryId != null) {
-                    val targetId = pendingDeleteEntryId!!
-                    AlertDialog(
-                        onDismissRequest = { pendingDeleteEntryId = null },
-                        title = { Text(stringResource(id = R.string.analytics_body_weight_delete_title)) },
-                        text = { Text(stringResource(id = R.string.analytics_body_weight_delete_body)) },
-                        confirmButton = {
-                            TextButton(
-                                onClick = {
-                                    pendingDeleteEntryId = null
-                                    onDeleteEntry(targetId)
-                                },
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            ) {
-                                Text(
-                                    text = stringResource(id = R.string.analytics_delete_workout_confirm),
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(
-                                onClick = { pendingDeleteEntryId = null },
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            ) {
-                                Text(stringResource(id = R.string.exercise_cancel))
-                            }
-                        },
-                    )
                 }
 
                 Row(
