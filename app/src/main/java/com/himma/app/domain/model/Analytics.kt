@@ -156,20 +156,23 @@ object BrzyckiMath {
         distributions: List<MuscleVolumeDistribution>,
         recentPrs: List<PersonalRecord>,
         topExercisesWithSets: Map<Exercise, List<WorkoutSet>>,
+        weightUnit: WeightUnit = WeightUnit.KG,
+        nowMillis: Long = System.currentTimeMillis(),
     ): List<ProgressiveInsight> {
         val insights = mutableListOf<ProgressiveInsight>()
 
-        // 1. Muscle Imbalance Insight
+        // 1. Muscle Imbalance Insight (including 0-set untrained muscles)
         if (distributions.isNotEmpty()) {
             val totalSets = distributions.sumOf { it.completedSets }
             if (totalSets >= 10) {
+                val countsByMuscle = distributions.associate { it.muscleGroup to it.completedSets }
                 val threshold = (totalSets.toDouble() / (MuscleGroup.entries.size * 2.0)).coerceAtLeast(1.0)
-                val neglected = distributions.filter {
-                    it.completedSets.toDouble() <= threshold
+                val neglected = MuscleGroup.entries.filter { muscle ->
+                    (countsByMuscle[muscle] ?: 0).toDouble() <= threshold
                 }
                 if (neglected.isNotEmpty()) {
-                    val muscleNamesAr = neglected.joinToString("، ") { it.muscleGroup.nameArLabel() }
-                    val muscleNamesEn = neglected.joinToString(", ") { it.muscleGroup.nameEnLabel() }
+                    val muscleNamesAr = neglected.joinToString("، ") { it.nameArLabel() }
+                    val muscleNamesEn = neglected.joinToString(", ") { it.nameEnLabel() }
                     insights.add(
                         ProgressiveInsight(
                             type = InsightType.MUSCLE_IMBALANCE,
@@ -183,20 +186,27 @@ object BrzyckiMath {
             }
         }
 
-        // 2. Progressive Overload Recommendations for top exercises
+        val unitAr = if (weightUnit == WeightUnit.LBS) "رطل" else "كغ"
+        val unitEn = weightUnit.code
+        val stepAr = if (weightUnit == WeightUnit.LBS) "2.5–5 رطل" else "1–2.5 كغ"
+        val stepEn = if (weightUnit == WeightUnit.LBS) "2.5-5lbs" else "1-2.5kg"
+
+        // 2. Progressive Overload Recommendations for top working exercises
         topExercisesWithSets.forEach { (exercise, sets) ->
-            if (sets.size >= 3) {
-                val lastSet = sets.last()
-                val lastWeight = lastSet.weightKg ?: 0.0
+            val workingSets = sets.filter { it.setType != SetType.WARMUP }
+            if (workingSets.size >= 3) {
+                val lastSet = workingSets.last()
+                val lastWeightKg = lastSet.weightKg ?: 0.0
                 val lastReps = lastSet.reps ?: 0
-                if (lastWeight > 0.0 && lastReps >= 8) {
+                if (lastWeightKg > 0.0 && lastReps >= 8) {
+                    val displayWeight = WeightUnit.toDisplayWeight(lastWeightKg, weightUnit)
                     insights.add(
                         ProgressiveInsight(
                             type = InsightType.PROGRESSIVE_OVERLOAD,
                             titleAr = "حمل تدريجي مقترح: ${exercise.nameAr}",
                             titleEn = "Progressive Overload: ${exercise.nameEn}",
-                            descriptionAr = "أنجزت $lastReps تكراراً بوزن $lastWeight كغ. في جلستك القادمة، جرّب زيادة 1-2.5 كغ أو إضافة تكرار إضافي لتطبيق مبدأ الزيادة التدريجية المستمرة.",
-                            descriptionEn = "You logged $lastReps reps at ${lastWeight}kg. In your next session, try adding 1-2.5kg or 1 extra rep to apply continuous progressive overload.",
+                            descriptionAr = "أنجزت $lastReps تكراراً بوزن $displayWeight $unitAr. في جلستك القادمة، جرّب زيادة $stepAr أو إضافة تكرار إضافي لتطبيق مبدأ الزيادة التدريجية المستمرة.",
+                            descriptionEn = "You logged $lastReps reps at $displayWeight$unitEn. In your next session, try adding $stepEn or 1 extra rep to apply continuous progressive overload.",
                             exerciseId = exercise.id,
                         ),
                     )
@@ -204,23 +214,25 @@ object BrzyckiMath {
             }
         }
 
-        // 3. Recent PR Celebration Milestone
-        if (recentPrs.isNotEmpty()) {
-            val latest = recentPrs.maxByOrNull { it.achievedAt }
-            if (latest != null) {
-                val name = latest.exerciseNameAr.ifBlank { latest.exerciseNameEn }
-                val weight = latest.maxWeightKg ?: 0.0
-                insights.add(
-                    ProgressiveInsight(
-                        type = InsightType.MILESTONE,
-                        titleAr = "إنجاز قياسي جديد 🏆",
-                        titleEn = "New PR Achieved 🏆",
-                        descriptionAr = "حطمت رقماً قياسياً شخصياً في $name بوزن $weight كغ. استمر في العطاء!",
-                        descriptionEn = "You smashed a personal record in $name with ${weight}kg. Keep going strong!",
-                        exerciseId = latest.exerciseId,
-                    ),
-                )
-            }
+        // 3. Recent PR Celebration Milestone (only within last 14 days)
+        val milestoneWindowMs = 14L * 24L * 60L * 60L * 1000L
+        val latest = recentPrs
+            .filter { (nowMillis - it.achievedAt) in 0L..milestoneWindowMs }
+            .maxByOrNull { it.achievedAt }
+        if (latest != null) {
+            val nameAr = latest.exerciseNameAr.ifBlank { latest.exerciseNameEn }
+            val nameEn = latest.exerciseNameEn.ifBlank { latest.exerciseNameAr }
+            val weightDisplay = WeightUnit.toDisplayWeight(latest.maxWeightKg ?: 0.0, weightUnit)
+            insights.add(
+                ProgressiveInsight(
+                    type = InsightType.MILESTONE,
+                    titleAr = "إنجاز قياسي جديد 🏆",
+                    titleEn = "New PR Achieved 🏆",
+                    descriptionAr = "حطمت رقماً قياسياً شخصياً في $nameAr بوزن $weightDisplay $unitAr. استمر في العطاء!",
+                    descriptionEn = "You smashed a personal record in $nameEn with $weightDisplay$unitEn. Keep going strong!",
+                    exerciseId = latest.exerciseId,
+                ),
+            )
         }
 
         return insights.take(4)

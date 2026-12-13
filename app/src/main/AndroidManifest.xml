@@ -41,6 +41,10 @@
                 android:value="Workout rest countdown timer" />
         </service>
 
+        <receiver
+            android:name=".service.RestTimerAlarmReceiver"
+            android:exported="false" />
+
         <service
             android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"
             android:enabled="false"

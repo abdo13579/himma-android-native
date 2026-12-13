@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.himma.app.core.database.AnalyticsRepository
 import com.himma.app.core.database.ExerciseRepository
+import com.himma.app.core.database.UserProfileRepository
 import com.himma.app.core.datastore.UserPreferences
 import com.himma.app.core.datastore.UserPreferencesRepository
 import com.himma.app.domain.model.BodyWeightEntry
@@ -16,6 +17,7 @@ import com.himma.app.domain.model.WeightUnit
 import com.himma.app.domain.model.WorkoutHistorySummary
 import com.himma.app.domain.model.WorkoutSession
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -60,6 +62,7 @@ data class AnalyticsUiState(
     val progressionPoints: List<ProgressionPoint> = emptyList(),
     val bodyWeightDays: Int = 30,
     val bodyWeightEntries: List<BodyWeightEntry> = emptyList(),
+    val latestBodyWeightKg: Double? = null,
     val bodyWeightInput: String = "",
     val bodyWeightError: Boolean = false,
     val selectedWorkoutDetail: WorkoutSession? = null,
@@ -77,6 +80,7 @@ class AnalyticsViewModel @Inject constructor(
     private val analyticsRepository: AnalyticsRepository,
     exerciseRepository: ExerciseRepository,
     private val preferencesRepository: UserPreferencesRepository,
+    private val profileRepository: UserProfileRepository,
 ) : ViewModel() {
 
     private data class SelectionState(
@@ -101,7 +105,10 @@ class AnalyticsViewModel @Inject constructor(
     private val personalRecordsFlow = analyticsRepository.observeAllPersonalRecords()
     private val historyFlow = analyticsRepository.observeWorkoutHistory()
     private val muscleDistFlow = analyticsRepository.observeMuscleVolumeDistribution(days = 7)
-    private val insightsFlow = analyticsRepository.observeInsights()
+    private val insightsFlow = preferencesRepository.preferences
+        .map { it.weightUnit }
+        .distinctUntilChanged()
+        .flatMapLatest { unit -> analyticsRepository.observeInsights(unit) }
 
     private val activeExerciseIdFlow: Flow<String?> = combine(
         selection.map { it.selectedExerciseId }.distinctUntilChanged(),
@@ -129,12 +136,8 @@ class AnalyticsViewModel @Inject constructor(
         }
     }
 
-    private val bodyWeightTrendFlow: Flow<List<BodyWeightEntry>> = selection
-        .map { it.bodyWeightDays }
-        .distinctUntilChanged()
-        .flatMapLatest { days ->
-            analyticsRepository.observeBodyWeightTrend(days)
-        }
+    private val allBodyWeightsFlow: Flow<List<BodyWeightEntry>> =
+        analyticsRepository.observeBodyWeightTrend(days = 0)
 
     private val selectedWorkoutDetailFlow: Flow<WorkoutSession?> = selection
         .map { it.selectedWorkoutId }
@@ -152,7 +155,7 @@ class AnalyticsViewModel @Inject constructor(
         insightsFlow,
         allExercisesFlow,
         progressionPointsFlow,
-        bodyWeightTrendFlow,
+        allBodyWeightsFlow,
         selectedWorkoutDetailFlow,
     ) { values ->
         @Suppress("UNCHECKED_CAST")
@@ -164,8 +167,16 @@ class AnalyticsViewModel @Inject constructor(
         val insights = values[5] as List<ProgressiveInsight>
         val exercises = values[6] as List<Exercise>
         val progression = values[7] as List<ProgressionPoint>
-        val bodyWeights = values[8] as List<BodyWeightEntry>
+        val allBodyWeights = values[8] as List<BodyWeightEntry>
         val detail = values[9] as WorkoutSession?
+
+        val latestWeightKg = allBodyWeights.maxByOrNull { it.recordedAt }?.weightKg
+        val filteredBodyWeights = if (sel.bodyWeightDays <= 0) {
+            allBodyWeights
+        } else {
+            val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(sel.bodyWeightDays.toLong())
+            allBodyWeights.filter { it.recordedAt >= cutoff }
+        }
 
         val resolvedExId = sel.selectedExerciseId
             ?: prs.firstOrNull()?.exerciseId
@@ -184,7 +195,8 @@ class AnalyticsViewModel @Inject constructor(
             progressionMode = sel.progressionMode,
             progressionPoints = progression,
             bodyWeightDays = sel.bodyWeightDays,
-            bodyWeightEntries = bodyWeights,
+            bodyWeightEntries = filteredBodyWeights,
+            latestBodyWeightKg = latestWeightKg,
             bodyWeightInput = sel.bodyWeightInput,
             bodyWeightError = sel.bodyWeightError,
             selectedWorkoutDetail = detail,
@@ -233,6 +245,8 @@ class AnalyticsViewModel @Inject constructor(
             val unit = preferencesRepository.preferences.first().weightUnit
             val weightKg = WeightUnit.toStorageKg(value, unit)
             analyticsRepository.logBodyWeight(weightKg)
+            val currentName = profileRepository.profile.first()?.displayName.orEmpty()
+            profileRepository.saveProfile(displayName = currentName, bodyWeightKg = weightKg)
             selection.update { it.copy(bodyWeightInput = "", bodyWeightError = false) }
             _events.emit(AnalyticsEvent.BodyWeightLogged)
         }
@@ -241,6 +255,10 @@ class AnalyticsViewModel @Inject constructor(
     fun deleteBodyWeight(id: String) {
         viewModelScope.launch {
             analyticsRepository.deleteBodyWeight(id)
+            val remaining = analyticsRepository.observeBodyWeightTrend(days = 0).first()
+            val latestKg = remaining.maxByOrNull { it.recordedAt }?.weightKg
+            val currentName = profileRepository.profile.first()?.displayName.orEmpty()
+            profileRepository.saveProfile(displayName = currentName, bodyWeightKg = latestKg)
             _events.emit(AnalyticsEvent.BodyWeightDeleted)
         }
     }

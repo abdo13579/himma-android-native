@@ -31,12 +31,14 @@ class OnboardingViewModelTest {
     private val testDispatcher = StandardTestDispatcher()
     private lateinit var fakePrefsRepo: FakeUserPreferencesRepository
     private lateinit var fakeProfileRepo: FakeUserProfileRepository
+    private lateinit var mockAnalyticsRepo: com.himma.app.core.database.AnalyticsRepository
 
     @Before
     fun setup() {
         Dispatchers.setMain(testDispatcher)
         fakePrefsRepo = FakeUserPreferencesRepository()
         fakeProfileRepo = FakeUserProfileRepository()
+        mockAnalyticsRepo = org.mockito.Mockito.mock(com.himma.app.core.database.AnalyticsRepository::class.java)
     }
 
     @After
@@ -46,7 +48,7 @@ class OnboardingViewModelTest {
 
     @Test
     fun `completeOnboarding saves profile in kg when entered in lbs and marks completed`() = runTest {
-        val viewModel = OnboardingViewModel(fakePrefsRepo, fakeProfileRepo)
+        val viewModel = OnboardingViewModel(fakePrefsRepo, fakeProfileRepo, mockAnalyticsRepo)
         advanceUntilIdle()
 
         viewModel.selectLanguage(AppLanguage.ENGLISH)
@@ -71,7 +73,7 @@ class OnboardingViewModelTest {
 
     @Test
     fun `completeOnboarding flags error on invalid weight and stays incomplete`() = runTest {
-        val viewModel = OnboardingViewModel(fakePrefsRepo, fakeProfileRepo)
+        val viewModel = OnboardingViewModel(fakePrefsRepo, fakeProfileRepo, mockAnalyticsRepo)
         advanceUntilIdle()
 
         viewModel.updateBodyWeightInput("-5")

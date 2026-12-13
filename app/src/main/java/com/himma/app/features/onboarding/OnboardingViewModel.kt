@@ -2,6 +2,7 @@ package com.himma.app.features.onboarding
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.himma.app.core.database.AnalyticsRepository
 import com.himma.app.core.database.UserProfileRepository
 import com.himma.app.core.datastore.UserPreferences
 import com.himma.app.core.datastore.UserPreferencesRepository
@@ -30,6 +31,7 @@ data class OnboardingUiState(
 class OnboardingViewModel @Inject constructor(
     private val preferencesRepository: UserPreferencesRepository,
     private val profileRepository: UserProfileRepository,
+    private val analyticsRepository: AnalyticsRepository,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(OnboardingUiState())
@@ -63,7 +65,16 @@ class OnboardingViewModel @Inject constructor(
     }
 
     fun selectWeightUnit(unit: WeightUnit) {
-        _uiState.update { it.copy(weightUnit = unit) }
+        _uiState.update { state ->
+            if (state.weightUnit == unit) return@update state
+            val parsed = WeightUnit.parseOptionalPositiveWeight(state.bodyWeightInput).getOrNull()
+            val convertedInput = parsed?.let { current ->
+                val kg = WeightUnit.toStorageKg(current, state.weightUnit)
+                val display = WeightUnit.toDisplayWeight(kg, unit)
+                if (display % 1.0 == 0.0) display.toInt().toString() else display.toString()
+            } ?: state.bodyWeightInput
+            state.copy(weightUnit = unit, bodyWeightInput = convertedInput)
+        }
     }
 
     fun selectRestSeconds(seconds: Int) {
@@ -99,6 +110,9 @@ class OnboardingViewModel @Inject constructor(
                     displayName = state.displayName,
                     bodyWeightKg = weightKg,
                 )
+                if (weightKg != null && weightKg > 0.0) {
+                    analyticsRepository.logBodyWeight(weightKg)
+                }
                 preferencesRepository.completeOnboarding(
                     language = state.language,
                     weightUnit = state.weightUnit,

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -76,6 +77,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -633,6 +635,43 @@ fun SettingsScreen(
                         onCheckedChange = viewModel::setAnimationsEnabled,
                     )
                 }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .toggleable(
+                                value = state.preferences.useDynamicColor,
+                                role = Role.Switch,
+                                onValueChange = viewModel::setUseDynamicColor,
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                        ) {
+                            Text(
+                                text = stringResource(id = R.string.settings_dynamic_color),
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            Text(
+                                text = stringResource(id = R.string.settings_dynamic_color_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.preferences.useDynamicColor,
+                            onCheckedChange = null,
+                        )
+                    }
+                }
             }
         }
 
@@ -708,6 +747,71 @@ fun SettingsScreen(
                         modifier = Modifier.padding(end = 8.dp),
                     )
                     Text(stringResource(id = R.string.backup_export_csv))
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(
+                            value = state.preferences.autoBackupEnabled,
+                            role = Role.Switch,
+                            onValueChange = viewModel::setAutoBackupEnabled,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                    ) {
+                        Text(
+                            text = stringResource(id = R.string.backup_auto_snapshot_title),
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                        Text(
+                            text = stringResource(id = R.string.backup_auto_snapshot_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = state.preferences.autoBackupEnabled,
+                        onCheckedChange = null,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = viewModel::triggerManualAutoSnapshot,
+                        enabled = !state.isBackupBusy,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            text = stringResource(id = R.string.backup_auto_snapshot_now),
+                            maxLines = 1,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = viewModel::inspectAutoSnapshotForRestore,
+                        enabled = !state.isBackupBusy && state.hasLocalAutoSnapshot,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            text = stringResource(id = R.string.backup_auto_snapshot_restore),
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
@@ -1032,8 +1136,8 @@ private fun AppUpdateDialog(
                             val downloadedMb = downloadState.downloadedBytes / (1024.0 * 1024.0)
                             val totalMb = downloadState.totalBytes / (1024.0 * 1024.0)
                             Text(
-                                text = "%.1f / %.1f MB (%d%%)".format(
-                                    java.util.Locale.US,
+                                text = stringResource(
+                                    id = R.string.update_download_progress_mb,
                                     downloadedMb,
                                     totalMb,
                                     downloadState.progressPercent,
@@ -1208,8 +1312,13 @@ private fun ExportOptionCheckboxRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(8.dp))
-            .clickable { onCheckedChange(!checked) }
+            .toggleable(
+                value = checked,
+                role = Role.Checkbox,
+                onValueChange = onCheckedChange,
+            )
             .padding(vertical = 6.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1223,7 +1332,7 @@ private fun ExportOptionCheckboxRow(
         )
         Checkbox(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null,
         )
     }
 }
@@ -1242,14 +1351,19 @@ private fun AiSettingsCard(
     onPermissionsChange: (com.himma.app.domain.model.AiPermissions) -> Unit,
 ) {
     val prefs = state.preferences
-    var apiKeyInput by rememberSaveable { mutableStateOf("") }
-    var showKey by rememberSaveable { mutableStateOf(false) }
+    var apiKeyInput by remember { mutableStateOf("") }
+    var showKey by remember { mutableStateOf(false) }
     var modelInput by rememberSaveable(prefs.aiProvider) { mutableStateOf(prefs.aiModelName) }
     var baseUrlInput by rememberSaveable(prefs.aiProvider) { mutableStateOf(prefs.aiCustomBaseUrl) }
 
     LaunchedEffect(prefs.aiModelName) {
         if (modelInput != prefs.aiModelName) {
             modelInput = prefs.aiModelName
+        }
+    }
+    LaunchedEffect(prefs.aiCustomBaseUrl) {
+        if (baseUrlInput != prefs.aiCustomBaseUrl) {
+            baseUrlInput = prefs.aiCustomBaseUrl
         }
     }
 
@@ -1359,6 +1473,23 @@ private fun AiSettingsCard(
                     } else {
                         Text(stringResource(id = R.string.settings_ai_test_connection))
                     }
+                }
+            }
+
+            if (state.aiHasApiKey) {
+                OutlinedButton(
+                    onClick = {
+                        apiKeyInput = ""
+                        onClearApiKey()
+                    },
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(id = R.string.settings_ai_clear_key))
                 }
             }
 
@@ -1490,7 +1621,12 @@ private fun AiPermissionSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
+            .heightIn(min = 48.dp)
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            )
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1504,7 +1640,7 @@ private fun AiPermissionSwitchRow(
         )
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null,
         )
     }
 }

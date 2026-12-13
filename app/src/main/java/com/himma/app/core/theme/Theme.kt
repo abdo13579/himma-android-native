@@ -9,6 +9,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -33,15 +34,19 @@ fun HimmaTheme(
 
     val context = LocalContext.current
     val colorScheme = when {
+        themeMode == ThemeMode.FROST -> HimmaFrostColorScheme
         useDynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val base = if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             if (isDark && themeMode == ThemeMode.AMOLED_DARK) {
-                base.copy(background = AmoledBlack, surface = AmoledBlack)
+                base.copy(
+                    background = AmoledBlack,
+                    surface = AmoledBlack,
+                    surfaceContainerLowest = AmoledBlack,
+                )
             } else {
                 base
             }
         }
-        themeMode == ThemeMode.FROST -> HimmaFrostColorScheme
         themeMode == ThemeMode.AMOLED_DARK -> HimmaAmoledDarkColorScheme
         isDark -> HimmaDarkColorScheme
         else -> HimmaLightColorScheme
@@ -61,11 +66,12 @@ fun HimmaTheme(
         AppLanguage.ARABIC -> LayoutDirection.Rtl
         AppLanguage.ENGLISH -> LayoutDirection.Ltr
     }
+    val typography = remember(language) { himmaTypography(language) }
 
     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = himmaTypography(language),
+            typography = typography,
             shapes = HimmaShapes,
             content = content,
         )

@@ -55,6 +55,10 @@ data class ActiveWorkoutUiState(
     val weightUnit: WeightUnit get() = preferences.weightUnit
 }
 
+sealed interface ActiveWorkoutEvent {
+    data object ModeSwitchedWeightsCleared : ActiveWorkoutEvent
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class ActiveWorkoutViewModel @Inject constructor(
@@ -68,7 +72,13 @@ class ActiveWorkoutViewModel @Inject constructor(
     private val workoutId: String = savedStateHandle.get<String>("workoutId").orEmpty()
     private val setMutexes = ConcurrentHashMap<String, Mutex>()
     private val latestSetEdits = ConcurrentHashMap<String, WorkoutSet>()
+    private val notesMutex = Mutex()
     private val finishOrDiscardMutex = Mutex()
+    @Volatile
+    private var lastTimerTriggerSetId: String? = null
+
+    private val _events = kotlinx.coroutines.flow.MutableSharedFlow<ActiveWorkoutEvent>(extraBufferCapacity = 4)
+    val events: kotlinx.coroutines.flow.SharedFlow<ActiveWorkoutEvent> = _events
 
     private val isPickerOpenFlow = MutableStateFlow(false)
     private val pickerFilterFlow = MutableStateFlow(RoutinePickerFilterState())
@@ -143,18 +153,11 @@ class ActiveWorkoutViewModel @Inject constructor(
         return latestSetEdits[fallback.id] ?: fromSession ?: fallback
     }
 
-    fun updateWeightFromInput(set: WorkoutSet, rawInput: String) {
-        val parsedDisplay = parsePositiveOrZeroDecimal(rawInput)
-        val unit = uiState.value.weightUnit
+    private fun mutateSet(set: WorkoutSet, transform: (WorkoutSet) -> WorkoutSet) {
         viewModelScope.launch {
             mutexForSet(set.id).withLock {
                 val base = currentSetSnapshot(set)
-                val weightKg = if (base.weightUnitMode == WeightUnitMode.STACK_PLATES) {
-                    parsedDisplay
-                } else {
-                    parsedDisplay?.let { WeightUnit.toStorageKg(it, unit) }
-                }
-                val updated = base.copy(weightKg = weightKg)
+                val updated = transform(base)
                 latestSetEdits[set.id] = updated
                 workoutRepository.updateSetValues(
                     setId = base.id,
@@ -165,122 +168,82 @@ class ActiveWorkoutViewModel @Inject constructor(
                     rpe = updated.rpe,
                 )
             }
+        }
+    }
+
+    fun updateWeightFromInput(set: WorkoutSet, rawInput: String) {
+        val parsedDisplay = parsePositiveOrZeroDecimal(rawInput)
+        val unit = uiState.value.weightUnit
+        mutateSet(set) { base ->
+            val weightKg = if (base.weightUnitMode == WeightUnitMode.STACK_PLATES) {
+                parsedDisplay
+            } else {
+                parsedDisplay?.let { WeightUnit.toStorageKg(it, unit) }
+            }
+            base.copy(weightKg = weightKg)
         }
     }
 
     fun quickIncrementWeight(set: WorkoutSet, deltaDisplayUnit: Double) {
         val unit = uiState.value.weightUnit
-        viewModelScope.launch {
-            mutexForSet(set.id).withLock {
-                val base = currentSetSnapshot(set)
-                val nextKg = if (base.weightUnitMode == WeightUnitMode.STACK_PLATES) {
-                    val currentPlates = base.weightKg ?: 0.0
-                    (currentPlates + deltaDisplayUnit).coerceAtLeast(0.0)
-                } else {
-                    val currentDisplay = base.weightKg?.let { WeightUnit.toDisplayWeight(it, unit) } ?: 0.0
-                    val nextDisplay = (currentDisplay + deltaDisplayUnit).coerceAtLeast(0.0)
-                    WeightUnit.toStorageKg(nextDisplay, unit)
-                }
-                val updated = base.copy(weightKg = nextKg)
-                latestSetEdits[set.id] = updated
-                workoutRepository.updateSetValues(
-                    setId = base.id,
-                    weightKg = updated.weightKg,
-                    reps = updated.reps,
-                    durationSeconds = updated.durationSeconds,
-                    setType = updated.setType,
-                    rpe = updated.rpe,
-                )
+        mutateSet(set) { base ->
+            val nextKg = if (base.weightUnitMode == WeightUnitMode.STACK_PLATES) {
+                val currentPlates = base.weightKg ?: 0.0
+                (currentPlates + deltaDisplayUnit).coerceAtLeast(0.0)
+            } else {
+                val currentDisplay = base.weightKg?.let { WeightUnit.toDisplayWeight(it, unit) } ?: 0.0
+                val nextDisplay = (currentDisplay + deltaDisplayUnit).coerceAtLeast(0.0)
+                WeightUnit.toStorageKg(nextDisplay, unit)
             }
+            base.copy(weightKg = nextKg)
         }
     }
 
     fun updateExerciseWeightUnitMode(group: WorkoutExerciseGroup, mode: WeightUnitMode) {
-        group.sets.forEach { set -> latestSetEdits.remove(set.id) }
+        val hadUncompletedWeights = group.sets.any { !it.isCompleted && it.weightKg != null }
         viewModelScope.launch {
+            group.sets.forEach { set ->
+                mutexForSet(set.id).withLock {
+                    latestSetEdits.remove(set.id)
+                }
+            }
             workoutRepository.updateExerciseWeightUnitMode(
                 workoutId = workoutId,
                 exerciseId = group.exercise.id,
                 exerciseOrder = group.exerciseOrder,
                 mode = mode,
             )
+            if (hadUncompletedWeights) {
+                _events.tryEmit(ActiveWorkoutEvent.ModeSwitchedWeightsCleared)
+            }
         }
     }
 
     fun updateRepsFromInput(set: WorkoutSet, rawInput: String) {
         val parsedReps = rawInput.trim().toIntOrNull()?.coerceIn(0, 500)
-        viewModelScope.launch {
-            mutexForSet(set.id).withLock {
-                val base = currentSetSnapshot(set)
-                val updated = base.copy(reps = parsedReps)
-                latestSetEdits[set.id] = updated
-                workoutRepository.updateSetValues(
-                    setId = base.id,
-                    weightKg = updated.weightKg,
-                    reps = updated.reps,
-                    durationSeconds = updated.durationSeconds,
-                    setType = updated.setType,
-                    rpe = updated.rpe,
-                )
-            }
-        }
+        mutateSet(set) { base -> base.copy(reps = parsedReps) }
     }
 
     fun updateDurationSeconds(set: WorkoutSet, seconds: Int?) {
         val clamped = seconds?.coerceIn(0, 86400)
-        viewModelScope.launch {
-            mutexForSet(set.id).withLock {
-                val base = currentSetSnapshot(set)
-                val updated = base.copy(durationSeconds = clamped)
-                latestSetEdits[set.id] = updated
-                workoutRepository.updateSetValues(
-                    setId = base.id,
-                    weightKg = updated.weightKg,
-                    reps = updated.reps,
-                    durationSeconds = updated.durationSeconds,
-                    setType = updated.setType,
-                    rpe = updated.rpe,
-                )
-            }
-        }
+        mutateSet(set) { base -> base.copy(durationSeconds = clamped) }
     }
 
     fun quickIncrementDuration(set: WorkoutSet, deltaSeconds: Int) {
-        viewModelScope.launch {
-            mutexForSet(set.id).withLock {
-                val base = currentSetSnapshot(set)
-                val current = base.durationSeconds ?: 0
-                val next = (current + deltaSeconds).coerceIn(0, 86400)
-                val updated = base.copy(durationSeconds = next)
-                latestSetEdits[set.id] = updated
-                workoutRepository.updateSetValues(
-                    setId = base.id,
-                    weightKg = updated.weightKg,
-                    reps = updated.reps,
-                    durationSeconds = updated.durationSeconds,
-                    setType = updated.setType,
-                    rpe = updated.rpe,
-                )
-            }
+        mutateSet(set) { base ->
+            val current = base.durationSeconds ?: 0
+            val next = (current + deltaSeconds).coerceIn(0, 86400)
+            base.copy(durationSeconds = next)
         }
     }
 
     fun updateSetType(set: WorkoutSet, setType: SetType) {
-        viewModelScope.launch {
-            mutexForSet(set.id).withLock {
-                val base = currentSetSnapshot(set)
-                val updated = base.copy(setType = setType)
-                latestSetEdits[set.id] = updated
-                workoutRepository.updateSetValues(
-                    setId = base.id,
-                    weightKg = updated.weightKg,
-                    reps = updated.reps,
-                    durationSeconds = updated.durationSeconds,
-                    setType = updated.setType,
-                    rpe = updated.rpe,
-                )
-            }
-        }
+        mutateSet(set) { base -> base.copy(setType = setType) }
+    }
+
+    fun updateRpe(set: WorkoutSet, rpe: Double?) {
+        val normalized = rpe?.let { ((it * 2.0).toInt() / 2.0).coerceIn(6.0, 10.0) }
+        mutateSet(set) { base -> base.copy(rpe = normalized) }
     }
 
     fun toggleSetCompleted(set: WorkoutSet, exerciseDisplayName: String) {
@@ -289,11 +252,13 @@ class ActiveWorkoutViewModel @Inject constructor(
                 latestSetEdits.remove(set.id)
                 val outcome: SetCompletionResult = workoutRepository.toggleSetCompleted(set.id)
                 if (outcome.isCompleted && outcome.shouldStartTimer) {
+                    lastTimerTriggerSetId = set.id
                     restTimerController.start(
                         seconds = outcome.restSeconds,
                         exerciseName = exerciseDisplayName,
                     )
-                } else if (!outcome.isCompleted) {
+                } else if (!outcome.isCompleted && lastTimerTriggerSetId == set.id) {
+                    lastTimerTriggerSetId = null
                     restTimerController.skip()
                 }
             }
@@ -322,19 +287,28 @@ class ActiveWorkoutViewModel @Inject constructor(
     }
 
     fun removeExercise(exerciseId: String, exerciseOrder: Int) {
-        uiState.value.session
+        val setIds = uiState.value.session
             ?.exercises
             ?.filter { it.exercise.id == exerciseId && it.exerciseOrder == exerciseOrder }
             ?.flatMap { it.sets }
-            ?.forEach { latestSetEdits.remove(it.id) }
+            ?.map { it.id }
+            .orEmpty()
         viewModelScope.launch {
+            setIds.forEach { setId ->
+                mutexForSet(setId).withLock {
+                    latestSetEdits.remove(setId)
+                }
+                setMutexes.remove(setId)
+            }
             workoutRepository.removeExerciseFromWorkout(workoutId, exerciseId, exerciseOrder)
         }
     }
 
     fun updateNotes(notes: String) {
         viewModelScope.launch {
-            workoutRepository.updateWorkoutNotes(workoutId, notes)
+            notesMutex.withLock {
+                workoutRepository.updateWorkoutNotes(workoutId, notes)
+            }
         }
     }
 
@@ -393,6 +367,11 @@ class ActiveWorkoutViewModel @Inject constructor(
         restTimerController.skip()
         viewModelScope.launch {
             try {
+                // Flush any in-flight set or note writes before computing final volume & PRs.
+                setMutexes.values.toList().forEach { mutex ->
+                    mutex.withLock { }
+                }
+                notesMutex.withLock { }
                 val summary = workoutRepository.finishWorkout(workoutId)
                 if (summary != null) {
                     onFinished(summary)

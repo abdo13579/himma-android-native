@@ -217,7 +217,7 @@
     <string name="set_type_normal">عادي</string>
     <string name="set_type_warmup">إحماء</string>
     <string name="set_type_drop_set">دروب سيت</string>
-    <string name="set_type_failure">فشل</string>
+    <string name="set_type_failure">سوبر سيت</string>
 
     <string name="rest_timer_label">مؤقت الراحة</string>
     <string name="rest_timer_minus_15">&#x200E;-15&#x200E; ث</string>
@@ -463,4 +463,24 @@
     <string name="settings_ai_perm_edit">تعديل الروتينات والتمارين والجدول</string>
     <string name="settings_ai_perm_delete">حذف الروتينات والتمارين (مع تأكيد)</string>
     <string name="backup_export_ai_chat">سجل محادثات الذكاء الاصطناعي</string>
+    <string name="workout_rpe_chip_empty">RPE</string>
+    <string name="workout_rpe_chip_value">RPE %1$s</string>
+    <string name="workout_rpe_select_title">مقياس الجهد (RPE)</string>
+    <string name="workout_rpe_clear">مسح RPE</string>
+    <string name="workout_mode_switched_cleared">تم تبديل النمط ومسح الأوزان غير المكتملة</string>
+    <string name="workout_finish_no_sets_hint">أكمل مجموعة واحدة على الأقل لإنهاء التمرين</string>
+    <string name="backup_auto_snapshot_now">إنشاء لقطة الآن</string>
+    <string name="backup_auto_snapshot_restore">استعادة آخر لقطة</string>
+    <string name="action_close">إغلاق</string>
+    <string name="analytics_body_weight_delete_cd">حذف قياس الوزن</string>
+    <string name="analytics_body_weight_delete_title">حذف قياس الوزن؟</string>
+    <string name="analytics_body_weight_delete_body">سيتم حذف هذا القياس من سجل وزن الجسم.</string>
+    <string name="analytics_chart_max_label">الأعلى: %1$s</string>
+    <string name="analytics_chart_min_label">الأدنى: %1$s</string>
+    <string name="analytics_plates_suffix">%1$s بلاطات</string>
+    <string name="update_download_progress_mb">%1$.1f / %2$.1f ميجابايت (%3$d%%)</string>
+    <string name="update_check_failed">تعذر التحقق من التحديثات</string>
+    <string name="routine_unsaved_title">تجاهل التعديلات؟</string>
+    <string name="routine_unsaved_body">لديك تعديلات غير محفوظة في هذا الروتين. هل تريد تجاهلها والعودة؟</string>
+    <string name="routine_unsaved_discard">تجاهل</string>
 </resources>

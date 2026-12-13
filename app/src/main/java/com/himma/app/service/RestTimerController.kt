@@ -147,6 +147,7 @@ class AndroidRestTimerController internal constructor(
         // only ACTION_START guarantees startForeground() promotion.
         val adjusted = runCatching { startServiceAction(intent) }.isSuccess
         if (!adjusted) {
+            runCatching { startServiceAction(intentFactory(RestTimerForegroundService.ACTION_SKIP)) }
             applyInProcessAdjustment(current, deltaSeconds)
         }
     }

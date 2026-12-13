@@ -123,6 +123,97 @@ fun RoutineEditorScreen(
     var inspectingExercise by remember { mutableStateOf<Exercise?>(null) }
     var showCreateCustomExercise by remember { mutableStateOf(false) }
     var customExerciseInitialName by remember { mutableStateOf("") }
+    var showDiscardChangesDialog by remember { mutableStateOf(false) }
+    var initialSnapshot by remember {
+        mutableStateOf<Triple<String, String, List<RoutineExerciseDraft>>?>(null)
+    }
+
+    LaunchedEffect(form.isLoading, form.routineId) {
+        if (!form.isLoading && initialSnapshot == null) {
+            initialSnapshot = Triple(form.title, form.notes, form.exercises)
+        }
+    }
+
+    val hasUnsavedChanges = initialSnapshot?.let { snap ->
+        snap.first != form.title || snap.second != form.notes || snap.third != form.exercises
+    } ?: (form.title.isNotBlank() || form.notes.isNotBlank() || form.exercises.isNotEmpty())
+
+    val requestExit = {
+        if (hasUnsavedChanges) {
+            showDiscardChangesDialog = true
+        } else {
+            onBackClick()
+        }
+    }
+
+    androidx.activity.compose.BackHandler(enabled = hasUnsavedChanges) {
+        showDiscardChangesDialog = true
+    }
+
+    LaunchedEffect(draggingItemId) {
+        val activeId = draggingItemId ?: return@LaunchedEffect
+        while (draggingItemId == activeId) {
+            val layoutInfo = lazyListState.layoutInfo
+            val activeItem = layoutInfo.visibleItemsInfo.firstOrNull { it.key == activeId }
+            if (activeItem != null) {
+                val itemTop = activeItem.offset + draggingOffsetY
+                val itemBottom = itemTop + activeItem.size
+                val edgeThresholdPx = 120f
+                val scrollDelta = when {
+                    itemBottom > layoutInfo.viewportEndOffset - edgeThresholdPx -> 18f
+                    itemTop < layoutInfo.viewportStartOffset + edgeThresholdPx -> -18f
+                    else -> 0f
+                }
+                if (scrollDelta != 0f) {
+                    val consumed = lazyListState.dispatchRawDelta(scrollDelta)
+                    if (consumed != 0f) {
+                        val swapped = resolveSwapForActiveDrag(
+                            lazyListState = lazyListState,
+                            exercises = currentExercises,
+                            draggingItemId = activeId,
+                            currentDeltaY = draggingOffsetY,
+                            itemSpacingPx = itemSpacingPx,
+                            onMove = onMoveCallback,
+                        )
+                        if (swapped != null) {
+                            draggingOffsetY = swapped
+                        }
+                    }
+                }
+            }
+            kotlinx.coroutines.delay(16L)
+        }
+    }
+
+    if (showDiscardChangesDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showDiscardChangesDialog = false },
+            title = { Text(stringResource(id = R.string.routine_unsaved_title)) },
+            text = { Text(stringResource(id = R.string.routine_unsaved_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardChangesDialog = false
+                        onBackClick()
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        text = stringResource(id = R.string.routine_unsaved_discard),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showDiscardChangesDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(id = R.string.exercise_cancel))
+                }
+            },
+        )
+    }
 
     val currentExercises by rememberUpdatedState(form.exercises)
     val onMoveCallback by rememberUpdatedState(viewModel::moveExercise)
@@ -146,7 +237,7 @@ fun RoutineEditorScreen(
                 },
                 navigationIcon = {
                     IconButton(
-                        onClick = onBackClick,
+                        onClick = requestExit,
                         modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
@@ -332,7 +423,7 @@ private fun resolveSwapForActiveDrag(
 
     val draggedCenterY = currentVisible.offset + currentVisible.size / 2f + currentDeltaY
 
-    val targetNeighbor = visibleItems.firstOrNull { candidate ->
+    val candidates = visibleItems.filter { candidate ->
         val candidateExIndex = candidate.index - HEADER_ITEMS_BEFORE_EXERCISES
         candidate.key != draggingItemId &&
             candidateExIndex in exercises.indices &&
@@ -343,6 +434,11 @@ private fun resolveSwapForActiveDrag(
                 candidate.index < currentVisible.index &&
                     draggedCenterY < (candidate.offset + candidate.size / 2f)
             }
+    }
+    val targetNeighbor = if (currentDeltaY > 0f) {
+        candidates.firstOrNull()
+    } else {
+        candidates.lastOrNull()
     } ?: return null
 
     val targetIndex = targetNeighbor.index - HEADER_ITEMS_BEFORE_EXERCISES
@@ -608,12 +704,20 @@ private fun RoutineExerciseEditorCard(
                     canDecrease = duration > RoutineExercise.MIN_DURATION_SECONDS,
                     canIncrease = duration < RoutineExercise.MAX_DURATION_SECONDS,
                     onDecrease = {
-                        val step = if (duration > 60) -60 else -15
-                        onAdjustDuration(step)
+                        val next = when {
+                            duration > 60 -> ((duration - 1) / 60) * 60
+                            duration > 15 -> ((duration - 1) / 15) * 15
+                            else -> RoutineExercise.MIN_DURATION_SECONDS
+                        }
+                        onAdjustDuration(next - duration)
                     },
                     onIncrease = {
-                        val step = if (duration >= 60) 60 else 15
-                        onAdjustDuration(step)
+                        val next = when {
+                            duration < 15 -> 15
+                            duration < 60 -> ((duration / 15) + 1) * 15
+                            else -> ((duration / 60) + 1) * 60
+                        }
+                        onAdjustDuration(next - duration)
                     },
                 )
             } else {
@@ -659,14 +763,14 @@ private fun RoutineExerciseEditorCard(
                     SingleChoiceSegmentedButtonRow(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 40.dp),
+                            .heightIn(min = 48.dp),
                     ) {
                         WeightUnitMode.entries.forEachIndexed { index, mode ->
                             SegmentedButton(
                                 selected = draft.weightUnitMode == mode,
                                 onClick = { onWeightUnitModeChange(mode) },
                                 shape = SegmentedButtonDefaults.itemShape(index = index, count = WeightUnitMode.entries.size),
-                                modifier = Modifier.heightIn(min = 40.dp),
+                                modifier = Modifier.heightIn(min = 48.dp),
                             ) {
                                 Text(
                                     text = when (mode) {

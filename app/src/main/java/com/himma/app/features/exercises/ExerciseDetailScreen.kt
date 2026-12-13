@@ -482,7 +482,7 @@ fun ExerciseDetailBottomSheet(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(id = R.string.workout_remove_set),
+                        contentDescription = stringResource(id = R.string.action_close),
                     )
                 }
             }
@@ -503,8 +503,9 @@ private fun ExerciseMediaShowcaseCard(
     title: String,
 ) {
     val context = LocalContext.current
+    val animationsEnabled = com.himma.app.features.shell.LocalAnimationsEnabled.current
     var activeFrame by remember(exerciseId) { mutableIntStateOf(0) }
-    var isAnimating by remember(exerciseId) { mutableStateOf(true) }
+    var isAnimating by remember(exerciseId, animationsEnabled) { mutableStateOf(animationsEnabled) }
 
     // Preload both WebP frames into Coil cache for zero-flicker Start <-> End switching
     LaunchedEffect(exerciseId, frame0Uri, frame1Uri) {
@@ -540,11 +541,16 @@ private fun ExerciseMediaShowcaseCard(
                     .fillMaxWidth()
                     .aspectRatio(16f / 10f)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF0A110E)),
+                    .background(Color(0xFF0A110E))
+                    .clickable { activeFrame = if (activeFrame == 0) 1 else 0 },
             ) {
                 Crossfade(
                     targetState = activeUri,
-                    animationSpec = tween(durationMillis = 200),
+                    animationSpec = if (animationsEnabled) {
+                        tween(durationMillis = 200)
+                    } else {
+                        androidx.compose.animation.core.snap()
+                    },
                     label = "ExerciseTwoFrameLoop",
                 ) { uri ->
                     AsyncImage(

@@ -151,14 +151,17 @@ fun CustomExerciseBottomSheet(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isRtl = androidx.compose.ui.platform.LocalLayoutDirection.current ==
+        androidx.compose.ui.unit.LayoutDirection.Rtl
+    var initializedSession by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        viewModel.reset(initialName)
-    }
-
-    LaunchedEffect(initialName) {
-        if (initialName.isNotBlank() && state.nameAr.isBlank()) {
-            viewModel.updateNameAr(initialName)
+        if (!initializedSession) {
+            initializedSession = true
+            viewModel.reset(if (isRtl) initialName else "")
+            if (!isRtl && initialName.isNotBlank()) {
+                viewModel.updateNameEn(initialName)
+            }
         }
     }
 
@@ -200,7 +203,7 @@ fun CustomExerciseBottomSheet(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(id = R.string.workout_remove_set),
+                        contentDescription = stringResource(id = R.string.action_close),
                     )
                 }
             }

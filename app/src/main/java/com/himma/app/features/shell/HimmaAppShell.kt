@@ -9,6 +9,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -105,24 +106,23 @@ private val TopLevelRoutes = setOf(
 fun HimmaRootNavHost(
     onboardingCompleted: Boolean,
     animationsEnabled: Boolean = false,
+    openActiveWorkoutSignal: Int = 0,
+    onActiveWorkoutIntentHandled: () -> Unit = {},
 ) {
     CompositionLocalProvider(LocalAnimationsEnabled provides animationsEnabled) {
-        if (animationsEnabled) {
-            Crossfade(
-                targetState = onboardingCompleted,
-                label = "RootOnboardingTransition",
-            ) { isCompleted ->
-                if (!isCompleted) {
-                    OnboardingScreen()
-                } else {
-                    HimmaAppShell(animationsEnabled = animationsEnabled)
-                }
-            }
-        } else {
-            if (!onboardingCompleted) {
+        Crossfade(
+            targetState = onboardingCompleted,
+            animationSpec = if (animationsEnabled) tween(durationMillis = 250) else snap(),
+            label = "RootOnboardingTransition",
+        ) { isCompleted ->
+            if (!isCompleted) {
                 OnboardingScreen()
             } else {
-                HimmaAppShell(animationsEnabled = animationsEnabled)
+                HimmaAppShell(
+                    animationsEnabled = animationsEnabled,
+                    openActiveWorkoutSignal = openActiveWorkoutSignal,
+                    onActiveWorkoutIntentHandled = onActiveWorkoutIntentHandled,
+                )
             }
         }
     }
@@ -132,6 +132,8 @@ fun HimmaRootNavHost(
 @Composable
 fun HimmaAppShell(
     animationsEnabled: Boolean = false,
+    openActiveWorkoutSignal: Int = 0,
+    onActiveWorkoutIntentHandled: () -> Unit = {},
     workoutLauncherViewModel: WorkoutLauncherViewModel = hiltViewModel(),
 ) {
     val navController = rememberNavController()
@@ -141,8 +143,22 @@ fun HimmaAppShell(
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
 
+    val activeDraft by workoutLauncherViewModel.activeDraft.collectAsStateWithLifecycle()
     val pendingConflict by workoutLauncherViewModel.pendingConflict.collectAsStateWithLifecycle()
     val preferredUnit by workoutLauncherViewModel.weightUnit.collectAsStateWithLifecycle()
+
+    LaunchedEffect(openActiveWorkoutSignal, activeDraft?.id) {
+        val draftId = activeDraft?.id
+        if (openActiveWorkoutSignal > 0 && draftId != null) {
+            val currentRoute = navController.currentBackStackEntry?.destination?.route
+            if (currentRoute != WorkoutRoutes.ACTIVE) {
+                navController.navigate(WorkoutRoutes.active(draftId)) {
+                    launchSingleTop = true
+                }
+            }
+            onActiveWorkoutIntentHandled()
+        }
+    }
 
     val savedExerciseMsg = stringResource(id = R.string.custom_exercise_saved_msg)
     val deletedExerciseMsg = stringResource(id = R.string.custom_exercise_deleted_msg)
