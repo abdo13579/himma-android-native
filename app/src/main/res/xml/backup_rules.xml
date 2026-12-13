@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
+    <!-- Only Room database and DataStore preferences are included;
+         auto_backups/ and sharedpref/himma_ai_secure_prefs.xml are intentionally excluded. -->
     <include domain="database" path="." />
     <include domain="file" path="datastore" />
-    <include domain="file" path="auto_backups" />
 </full-backup-content>

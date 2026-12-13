@@ -151,14 +151,14 @@ class SettingsViewModel @Inject constructor(
             Quad(prefs, profile, draft, backup)
         },
         combine(
-            aiCryptoStorage.hasApiKeyFlow,
+            aiCryptoStorage.configuredProvidersFlow,
             aiTestStatus,
             aiAvailableModels,
             isFetchingAiModels,
-        ) { hasKey, testStatus, models, fetching ->
-            Quad(hasKey, testStatus, models, fetching)
+        ) { configuredProviders, testStatus, models, fetching ->
+            Quad(configuredProviders, testStatus, models, fetching)
         },
-    ) { (prefs, profile, draft, backup), (hasKey, testStatus, models, fetching) ->
+    ) { (prefs, profile, draft, backup), (configuredProviders, testStatus, models, fetching) ->
         val defaultWeightText = profile?.bodyWeightKg?.let { kg ->
             WeightUnit.toDisplayWeight(kg, prefs.weightUnit).toString()
         }.orEmpty()
@@ -174,7 +174,7 @@ class SettingsViewModel @Inject constructor(
             pendingRestore = backup.pendingRestore,
             showCustomExportDialog = backup.showCustomExportDialog,
             customExportOptions = backup.customExportOptions,
-            aiHasApiKey = hasKey,
+            aiHasApiKey = prefs.aiProvider in configuredProviders,
             aiTestStatus = testStatus,
             aiAvailableModels = models,
             isFetchingAiModels = fetching,
@@ -460,7 +460,8 @@ class SettingsViewModel @Inject constructor(
     fun saveAiApiKey(rawKey: String) {
         aiTestStatus.value = AiTestStatus.Idle
         viewModelScope.launch {
-            aiCryptoStorage.saveApiKey(rawKey)
+            val provider = preferencesRepository.preferences.first().aiProvider
+            aiCryptoStorage.saveApiKey(provider, rawKey)
             _events.emit(SettingsEvent.AiKeySaved)
         }
     }
@@ -468,7 +469,8 @@ class SettingsViewModel @Inject constructor(
     fun clearAiApiKey() {
         aiTestStatus.value = AiTestStatus.Idle
         viewModelScope.launch {
-            aiCryptoStorage.clearApiKey()
+            val provider = preferencesRepository.preferences.first().aiProvider
+            aiCryptoStorage.clearApiKey(provider)
         }
     }
 
@@ -476,8 +478,8 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             aiTestStatus.value = AiTestStatus.Testing
             val prefs = preferencesRepository.preferences.first()
-            val keyToUse = unsavedKey.trim().ifEmpty { aiCryptoStorage.getApiKey().orEmpty() }
-            if (keyToUse.isEmpty()) {
+            val keyToUse = unsavedKey.trim().ifEmpty { aiCryptoStorage.getApiKey(prefs.aiProvider).orEmpty() }
+            if (keyToUse.isEmpty() && !prefs.aiProvider.allowsEmptyApiKey(prefs.aiCustomBaseUrl)) {
                 aiTestStatus.value = AiTestStatus.Error(AiErrorCode.MISSING_API_KEY, "")
                 return@launch
             }
@@ -485,7 +487,7 @@ class SettingsViewModel @Inject constructor(
                 provider = prefs.aiProvider,
                 modelName = prefs.aiModelName,
                 customBaseUrl = prefs.aiCustomBaseUrl,
-                hasApiKey = true,
+                hasApiKey = keyToUse.isNotEmpty(),
                 permissions = prefs.aiPermissions,
             )
             val result = aiApiClient.testConnection(config, keyToUse)
@@ -507,8 +509,8 @@ class SettingsViewModel @Inject constructor(
             isFetchingAiModels.value = true
             aiTestStatus.value = AiTestStatus.Idle
             val prefs = preferencesRepository.preferences.first()
-            val keyToUse = unsavedKey.trim().ifEmpty { aiCryptoStorage.getApiKey().orEmpty() }
-            if (keyToUse.isEmpty()) {
+            val keyToUse = unsavedKey.trim().ifEmpty { aiCryptoStorage.getApiKey(prefs.aiProvider).orEmpty() }
+            if (keyToUse.isEmpty() && !prefs.aiProvider.allowsEmptyApiKey(prefs.aiCustomBaseUrl)) {
                 isFetchingAiModels.value = false
                 aiTestStatus.value = AiTestStatus.Error(AiErrorCode.MISSING_API_KEY, "")
                 return@launch
@@ -517,7 +519,7 @@ class SettingsViewModel @Inject constructor(
                 provider = prefs.aiProvider,
                 modelName = prefs.aiModelName,
                 customBaseUrl = prefs.aiCustomBaseUrl,
-                hasApiKey = true,
+                hasApiKey = keyToUse.isNotEmpty(),
                 permissions = prefs.aiPermissions,
             )
             val result = aiApiClient.fetchAvailableModels(config, keyToUse)

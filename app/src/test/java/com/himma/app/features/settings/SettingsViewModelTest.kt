@@ -74,7 +74,7 @@ class SettingsViewModelTest {
         fakeUpdateRepo = FakeAppUpdateRepository()
         fakeUpdateInstaller = FakeUpdateInstaller()
         mockCryptoStorage = Mockito.mock(AiCryptoStorage::class.java).also {
-            Mockito.`when`(it.hasApiKeyFlow).thenReturn(flowOf(false))
+            Mockito.`when`(it.configuredProvidersFlow).thenReturn(flowOf(emptySet()))
         }
         aiApiClient = AiApiClient()
     }

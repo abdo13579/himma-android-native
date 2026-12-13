@@ -31,3 +31,6 @@ captures/
 
 # AI Agent local configuration
 .agents/
+
+# Promo Video (Remotion)
+promo-video/

@@ -72,7 +72,8 @@ fun SettingsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     if (BuildConfig.SUPPORTS_IN_APP_UPDATES) {
-        LaunchedEffect(downloadState) {
+        LaunchedEffect(downloadState, showUpdateDialog) {
+            if (!showUpdateDialog) return@LaunchedEffect
             val completed = downloadState as? UpdateDownloadState.Completed ?: return@LaunchedEffect
             val path = completed.apkFile.absolutePath
             if (handledCompletedPath == path) return@LaunchedEffect

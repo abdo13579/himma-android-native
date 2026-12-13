@@ -8,11 +8,17 @@ import com.himma.app.core.database.WeeklyScheduleRepository
 import com.himma.app.core.database.WorkoutRepository
 import com.himma.app.core.datastore.UserPreferencesRepository
 import com.himma.app.domain.model.AiPermissions
+import com.himma.app.domain.model.EquipmentType
+import com.himma.app.domain.model.MuscleGroup
 import com.himma.app.domain.model.PendingAiConfirmation
 import com.himma.app.domain.model.RoutineExerciseDraft
 import com.himma.app.domain.model.ScheduleDayStatus
 import com.himma.app.domain.model.WeightUnitMode
 import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -91,6 +97,18 @@ class AiWorkoutToolExecutor @Inject constructor(
             "get_workout_history" -> {
                 if (!permissions.allowReadWorkoutData) return permissionDenied("allowReadWorkoutData")
                 ToolExecutionOutcome.Completed(getWorkoutHistoryJson(args))
+            }
+            "get_workout_detail" -> {
+                if (!permissions.allowReadWorkoutData) return permissionDenied("allowReadWorkoutData")
+                ToolExecutionOutcome.Completed(getWorkoutDetailJson(args))
+            }
+            "get_muscle_volume_distribution" -> {
+                if (!permissions.allowReadWorkoutData) return permissionDenied("allowReadWorkoutData")
+                ToolExecutionOutcome.Completed(getMuscleVolumeDistributionJson(args))
+            }
+            "get_exercise_progression" -> {
+                if (!permissions.allowReadWorkoutData) return permissionDenied("allowReadWorkoutData")
+                ToolExecutionOutcome.Completed(getExerciseProgressionJson(args))
             }
             "create_routine" -> {
                 if (!permissions.allowCreate) return permissionDenied("allowCreate")
@@ -215,8 +233,36 @@ class AiWorkoutToolExecutor @Inject constructor(
         val routines = routineRepository.observeActiveRoutines().first()
         val schedule = weeklyScheduleRepository.observeWeeklySchedule().first()
         val activeDraft = workoutRepository.getActiveDraftOnce()
+        val recentHistory = analyticsRepository.observeWorkoutHistory().first()
+        val today = LocalDate.now()
+        val zone = ZoneId.systemDefault()
+        val todayCompleted = recentHistory.filter { w ->
+            Instant.ofEpochMilli(w.startTime).atZone(zone).toLocalDate() == today
+        }
 
         return buildJsonObject {
+            put("todayDate", today.toString())
+            put("todayDayOfWeek", today.dayOfWeek.name)
+            put("completedToday", todayCompleted.isNotEmpty())
+            put(
+                "todayCompletedWorkouts",
+                buildJsonArray {
+                    todayCompleted.forEach { w ->
+                        add(
+                            buildJsonObject {
+                                put("id", w.id)
+                                put("title", w.title)
+                                put("date", formatLocalDate(w.startTime))
+                                put("dateTime", formatLocalDateTime(w.startTime))
+                                put("durationSeconds", w.durationSeconds)
+                                put("totalVolumeKg", w.totalVolumeKg)
+                                put("completedSets", w.completedSetsCount)
+                                put("prCount", w.prCount)
+                            },
+                        )
+                    }
+                },
+            )
             put("language", prefs.language.tag)
             put("weightUnit", prefs.weightUnit.code)
             put("defaultRestSeconds", prefs.defaultRestSeconds)
@@ -284,11 +330,17 @@ class AiWorkoutToolExecutor @Inject constructor(
 
     private suspend fun searchExercisesJson(args: JsonObject): String {
         val query = args["query"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val muscleFilter = args["muscle"]?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() }
+            ?.let { MuscleGroup.fromNameOrNull(it) }
+        val equipmentFilter = args["equipment"]?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() }
+            ?.let { EquipmentType.fromNameOrNull(it) }
         val limit = (args["limit"]?.jsonPrimitive?.intOrNull ?: 15).coerceIn(1, 30)
         val matches = exerciseRepository.observeExercises(
             query = query,
-            muscleFilter = null,
-            equipmentFilter = null,
+            muscleFilter = muscleFilter,
+            equipmentFilter = equipmentFilter,
         ).first().take(limit)
 
         return buildJsonObject {
@@ -316,19 +368,27 @@ class AiWorkoutToolExecutor @Inject constructor(
         val limit = (args["limit"]?.jsonPrimitive?.intOrNull ?: 10).coerceIn(1, 25)
         val history = analyticsRepository.observeWorkoutHistory().first().take(limit)
         val prs = analyticsRepository.observeAllPersonalRecords().first().take(15)
+        val today = LocalDate.now()
+        val zone = ZoneId.systemDefault()
         return buildJsonObject {
+            put("todayDate", today.toString())
             put(
                 "recentWorkouts",
                 buildJsonArray {
                     history.forEach { w ->
+                        val localDate = Instant.ofEpochMilli(w.startTime).atZone(zone).toLocalDate()
                         add(
                             buildJsonObject {
                                 put("id", w.id)
                                 put("title", w.title)
+                                put("date", localDate.toString())
+                                put("dateTime", formatLocalDateTime(w.startTime))
+                                put("isToday", localDate == today)
                                 put("startTime", w.startTime)
                                 put("durationSeconds", w.durationSeconds)
                                 put("totalVolumeKg", w.totalVolumeKg)
                                 put("completedSets", w.completedSetsCount)
+                                put("prCount", w.prCount)
                             },
                         )
                     }
@@ -345,6 +405,118 @@ class AiWorkoutToolExecutor @Inject constructor(
                                 put("exerciseNameEn", pr.exerciseNameEn)
                                 pr.maxWeightKg?.let { put("maxWeightKg", it) }
                                 pr.estimated1rmKg?.let { put("estimated1rmKg", it) }
+                            },
+                        )
+                    }
+                },
+            )
+        }.toString()
+    }
+
+    private suspend fun getWorkoutDetailJson(args: JsonObject): String {
+        val workoutId = args["workoutId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        if (workoutId.isBlank()) {
+            return buildJsonObject { put("error", "workoutId is required") }.toString()
+        }
+        val session = analyticsRepository.observeWorkoutDetail(workoutId).first()
+            ?: return buildJsonObject { put("error", "Workout not found: $workoutId") }.toString()
+        return buildJsonObject {
+            put("id", session.id)
+            put("title", session.title)
+            put("date", formatLocalDate(session.startTime))
+            put("dateTime", formatLocalDateTime(session.startTime))
+            put("startTime", session.startTime)
+            session.endTime?.let { put("endTime", it) }
+            put("durationSeconds", session.durationSeconds)
+            put("totalVolumeKg", session.totalVolumeKg)
+            put("notes", session.notes)
+            put("isCompleted", session.isCompleted)
+            put(
+                "exercises",
+                buildJsonArray {
+                    session.exercises.forEach { group ->
+                        add(
+                            buildJsonObject {
+                                put("exerciseId", group.exercise.id)
+                                put("nameAr", group.exercise.nameAr)
+                                put("nameEn", group.exercise.nameEn)
+                                put("primaryMuscle", group.exercise.primaryMuscle.name)
+                                put(
+                                    "sets",
+                                    buildJsonArray {
+                                        group.sets.forEach { s ->
+                                            add(
+                                                buildJsonObject {
+                                                    put("setIndex", s.setIndex)
+                                                    put("setType", s.setType.name)
+                                                    put("weightUnitMode", s.weightUnitMode.name)
+                                                    s.weightKg?.let { put("weightKg", it) }
+                                                    s.reps?.let { put("reps", it) }
+                                                    s.durationSeconds?.let { put("durationSeconds", it) }
+                                                    s.rpe?.let { put("rpe", it) }
+                                                    put("isCompleted", s.isCompleted)
+                                                    put("isPr", s.isPr)
+                                                },
+                                            )
+                                        }
+                                    },
+                                )
+                            },
+                        )
+                    }
+                },
+            )
+        }.toString()
+    }
+
+    private suspend fun getMuscleVolumeDistributionJson(args: JsonObject): String {
+        val days = (args["days"]?.jsonPrimitive?.intOrNull ?: 7).coerceIn(0, 365)
+        val dist = analyticsRepository.observeMuscleVolumeDistribution(days).first()
+        return buildJsonObject {
+            put("days", days)
+            put(
+                "muscles",
+                buildJsonArray {
+                    dist.forEach { item ->
+                        add(
+                            buildJsonObject {
+                                put("muscle", item.muscleGroup.name)
+                                put("completedSets", item.completedSets)
+                                put("totalVolumeKg", item.totalVolumeKg)
+                                put("percentageOfSets", item.percentageOfSets)
+                            },
+                        )
+                    }
+                },
+            )
+        }.toString()
+    }
+
+    private suspend fun getExerciseProgressionJson(args: JsonObject): String {
+        val exerciseId = args["exerciseId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        if (exerciseId.isBlank()) {
+            return buildJsonObject { put("error", "exerciseId is required") }.toString()
+        }
+        val mode = args["mode"]?.jsonPrimitive?.contentOrNull?.lowercase() ?: "1rm"
+        val points = if (mode == "max_weight") {
+            analyticsRepository.observeExerciseWeightProgression(exerciseId).first()
+        } else {
+            analyticsRepository.observeExercise1RmProgression(exerciseId).first()
+        }
+        return buildJsonObject {
+            put("exerciseId", exerciseId)
+            put("mode", if (mode == "max_weight") "max_weight" else "1rm")
+            put(
+                "points",
+                buildJsonArray {
+                    points.takeLast(20).forEach { pt ->
+                        add(
+                            buildJsonObject {
+                                put("date", formatLocalDate(pt.timestamp))
+                                put("timestamp", pt.timestamp)
+                                put("valueKg", pt.value)
+                                pt.reps?.let { put("reps", it) }
+                                put("workoutTitle", pt.workoutTitle)
                             },
                         )
                     }
@@ -572,6 +744,14 @@ class AiWorkoutToolExecutor @Inject constructor(
     private fun permissionDenied(permissionName: String): ToolExecutionOutcome.Completed =
         errorOutcome("Permission denied: $permissionName is disabled in Settings.")
 
+    private fun formatLocalDate(epochMillis: Long): String =
+        Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+
+    private fun formatLocalDateTime(epochMillis: Long): String =
+        Instant.ofEpochMilli(epochMillis)
+            .atZone(ZoneId.systemDefault())
+            .format(DATE_TIME_FORMATTER)
+
     private fun errorOutcome(message: String): ToolExecutionOutcome.Completed =
         ToolExecutionOutcome.Completed(
             resultJson = buildJsonObject { put("error", message) }.toString(),
@@ -580,7 +760,7 @@ class AiWorkoutToolExecutor @Inject constructor(
     private fun readTools(): List<AiToolDefinition> = listOf(
         AiToolDefinition(
             name = "get_user_context",
-            description = "Get user profile, weight unit, active routines, weekly schedule, and active workout draft.",
+            description = "Get today's date, today's completed workouts, user profile, weight unit, active routines, weekly schedule, and active workout draft.",
             parametersSchema = buildJsonObject {
                 put("type", "object")
                 put("properties", buildJsonObject {})
@@ -588,13 +768,27 @@ class AiWorkoutToolExecutor @Inject constructor(
         ),
         AiToolDefinition(
             name = "search_exercises",
-            description = "Search built-in and custom exercises by name (Arabic or English) to obtain valid exerciseId values.",
+            description = "Search built-in and custom exercises by name (Arabic or English), muscle group, or equipment to obtain valid exerciseId values.",
             parametersSchema = buildJsonObject {
                 put("type", "object")
                 put(
                     "properties",
                     buildJsonObject {
-                        put("query", buildJsonObject { put("type", "string"); put("description", "Search text") })
+                        put("query", buildJsonObject { put("type", "string"); put("description", "Search text (can be empty when filtering)") })
+                        put(
+                            "muscle",
+                            buildJsonObject {
+                                put("type", "string")
+                                put("description", "Optional primary muscle filter: CHEST, BACK, SHOULDERS, BICEPS, TRICEPS, QUADS, HAMSTRINGS, GLUTES, CALVES, CORE, CARDIO, FULL_BODY")
+                            },
+                        )
+                        put(
+                            "equipment",
+                            buildJsonObject {
+                                put("type", "string")
+                                put("description", "Optional equipment filter: BARBELL, DUMBBELL, CABLE, MACHINE, BODYWEIGHT, RESISTANCE_BAND, KETTLEBELL, SMITH_MACHINE")
+                            },
+                        )
                         put("limit", buildJsonObject { put("type", "integer"); put("description", "Max results (1-30)") })
                     },
                 )
@@ -612,6 +806,48 @@ class AiWorkoutToolExecutor @Inject constructor(
                         put("limit", buildJsonObject { put("type", "integer"); put("description", "Max workouts (1-25)") })
                     },
                 )
+            },
+        ),
+        AiToolDefinition(
+            name = "get_workout_detail",
+            description = "Get full exercise-by-exercise and set-by-set details of a specific workout by workoutId.",
+            parametersSchema = buildJsonObject {
+                put("type", "object")
+                put(
+                    "properties",
+                    buildJsonObject {
+                        put("workoutId", buildJsonObject { put("type", "string"); put("description", "Workout ID from get_workout_history") })
+                    },
+                )
+                put("required", buildJsonArray { add(JsonPrimitive("workoutId")) })
+            },
+        ),
+        AiToolDefinition(
+            name = "get_muscle_volume_distribution",
+            description = "Get completed sets, volume (kg), and percentage distribution per muscle group over the last N days (0 for all time).",
+            parametersSchema = buildJsonObject {
+                put("type", "object")
+                put(
+                    "properties",
+                    buildJsonObject {
+                        put("days", buildJsonObject { put("type", "integer"); put("description", "Lookback window in days (default 7, 0 for all)") })
+                    },
+                )
+            },
+        ),
+        AiToolDefinition(
+            name = "get_exercise_progression",
+            description = "Get historical progression points (estimated 1RM or max weight) for a specific exerciseId.",
+            parametersSchema = buildJsonObject {
+                put("type", "object")
+                put(
+                    "properties",
+                    buildJsonObject {
+                        put("exerciseId", buildJsonObject { put("type", "string") })
+                        put("mode", buildJsonObject { put("type", "string"); put("description", "1rm or max_weight") })
+                    },
+                )
+                put("required", buildJsonArray { add(JsonPrimitive("exerciseId")) })
             },
         ),
     )
@@ -789,5 +1025,6 @@ class AiWorkoutToolExecutor @Inject constructor(
 
     private companion object {
         const val MAX_EXERCISES_PER_TOOL_CALL = 30
+        val DATE_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
     }
 }

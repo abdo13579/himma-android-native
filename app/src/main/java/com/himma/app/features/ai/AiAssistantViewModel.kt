@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.himma.app.core.ai.AiApiClient
 import com.himma.app.core.ai.AiChatRepository
 import com.himma.app.core.ai.AiCryptoStorage
+import com.himma.app.core.ai.AiToolCall
 import com.himma.app.core.ai.AiTurnMessage
 import com.himma.app.core.ai.AiWorkoutToolExecutor
 import com.himma.app.core.ai.ToolExecutionOutcome
@@ -19,6 +20,7 @@ import com.himma.app.domain.model.AiPermissions
 import com.himma.app.domain.model.AppLanguage
 import com.himma.app.domain.model.PendingAiConfirmation
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.LocalDate
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -40,6 +42,7 @@ data class AiAssistantUiState(
     val messages: List<AiChatMessage> = emptyList(),
     val config: AiConfig = AiConfig(),
     val isSending: Boolean = false,
+    val streamingText: String? = null,
     val pendingConfirmation: PendingAiConfirmation? = null,
     val needsSettingsAttention: Boolean = false,
 )
@@ -57,6 +60,7 @@ class AiAssistantViewModel @Inject constructor(
     private data class PendingLoopContext(
         val conversationId: String,
         val confirmation: PendingAiConfirmation,
+        val remainingCalls: List<AiToolCall>,
         val turnMessages: List<AiTurnMessage>,
         val actionsSummary: List<String>,
         val config: AiConfig,
@@ -67,7 +71,8 @@ class AiAssistantViewModel @Inject constructor(
 
     private val activeConversationId = MutableStateFlow(UUID.randomUUID().toString())
     private val sendingConversationIds = MutableStateFlow<Set<String>>(emptySet())
-    private val pendingContext = MutableStateFlow<PendingLoopContext?>(null)
+    private val streamingTexts = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val pendingContexts = MutableStateFlow<Map<String, PendingLoopContext>>(emptyMap())
     private val needsSettingsAttention = MutableStateFlow(false)
     private val activeRequestJobs = mutableMapOf<String, Job>()
 
@@ -92,28 +97,39 @@ class AiAssistantViewModel @Inject constructor(
         ) { convId, convs, msgs -> Triple(convId, convs, msgs) },
         combine(
             preferencesRepository.preferences,
-            cryptoStorage.hasApiKeyFlow,
+            cryptoStorage.configuredProvidersFlow,
             sendingConversationIds,
-            pendingContext,
+            streamingTexts,
+            pendingContexts,
             needsSettingsAttention,
-        ) { prefs, hasKey, sendingIds, pending, attention ->
-            Quint(prefs, hasKey, sendingIds, pending, attention)
+        ) { values ->
+            @Suppress("UNCHECKED_CAST")
+            val prefs = values[0] as com.himma.app.core.datastore.UserPreferences
+            val configuredProviders = values[1] as Set<com.himma.app.domain.model.AiProvider>
+            val sendingIds = values[2] as Set<String>
+            val streamMap = values[3] as Map<String, String>
+            val pendingMap = values[4] as Map<String, PendingLoopContext>
+            val attention = values[5] as Boolean
+            UiExtras(prefs, configuredProviders, sendingIds, streamMap, pendingMap, attention)
         },
-    ) { (convId, convs, msgs), (prefs, hasKey, sendingIds, pending, attention) ->
+    ) { (convId, convs, msgs), extras ->
+        val hasKeyOrLocal = extras.prefs.aiProvider in extras.configuredProviders ||
+            extras.prefs.aiProvider.allowsEmptyApiKey(extras.prefs.aiCustomBaseUrl)
         AiAssistantUiState(
             activeConversationId = convId,
             conversations = convs,
             messages = msgs,
             config = AiConfig(
-                provider = prefs.aiProvider,
-                modelName = prefs.aiModelName,
-                customBaseUrl = prefs.aiCustomBaseUrl,
-                hasApiKey = hasKey,
-                permissions = prefs.aiPermissions,
+                provider = extras.prefs.aiProvider,
+                modelName = extras.prefs.aiModelName,
+                customBaseUrl = extras.prefs.aiCustomBaseUrl,
+                hasApiKey = extras.prefs.aiProvider in extras.configuredProviders,
+                permissions = extras.prefs.aiPermissions,
             ),
-            isSending = convId in sendingIds,
-            pendingConfirmation = pending?.takeIf { it.conversationId == convId }?.confirmation,
-            needsSettingsAttention = attention || !hasKey,
+            isSending = convId in extras.sendingIds,
+            streamingText = extras.streamingTexts[convId],
+            pendingConfirmation = extras.pendingContexts[convId]?.confirmation,
+            needsSettingsAttention = extras.attention || !hasKeyOrLocal,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -122,20 +138,21 @@ class AiAssistantViewModel @Inject constructor(
     )
 
     fun selectConversation(conversationId: String) {
-        pendingContext.value = null
         activeConversationId.value = conversationId
     }
 
     fun startNewConversation() {
-        pendingContext.value = null
         activeConversationId.value = UUID.randomUUID().toString()
     }
 
     fun deleteConversation(conversationId: String) {
+        activeRequestJobs.remove(conversationId)?.cancel()
+        sendingConversationIds.update { it - conversationId }
+        streamingTexts.update { it - conversationId }
+        pendingContexts.update { it - conversationId }
         viewModelScope.launch {
             aiChatRepository.deleteConversation(conversationId)
             if (activeConversationId.value == conversationId) {
-                pendingContext.value = null
                 val remaining = aiChatRepository.observeConversations().first()
                 activeConversationId.value = remaining.firstOrNull()?.id ?: UUID.randomUUID().toString()
             }
@@ -149,19 +166,23 @@ class AiAssistantViewModel @Inject constructor(
     }
 
     fun resendMessage(message: AiChatMessage) {
-        if (message.conversationId in sendingConversationIds.value) return
+        val convId = message.conversationId
+        if (convId in sendingConversationIds.value || convId in pendingContexts.value) return
+        sendingConversationIds.update { it + convId }
         viewModelScope.launch {
-            aiChatRepository.deleteMessagesFrom(message.conversationId, message.createdAt)
-            sendMessageInternal(message.content, message.conversationId)
+            aiChatRepository.deleteMessagesFrom(convId, message.createdAt)
+            sendMessageInternal(message.content, convId)
         }
     }
 
     fun editAndResendMessage(originalMessage: AiChatMessage, newText: String) {
         val trimmed = newText.trim()
-        if (trimmed.isEmpty() || originalMessage.conversationId in sendingConversationIds.value) return
+        val convId = originalMessage.conversationId
+        if (trimmed.isEmpty() || convId in sendingConversationIds.value || convId in pendingContexts.value) return
+        sendingConversationIds.update { it + convId }
         viewModelScope.launch {
-            aiChatRepository.deleteMessagesFrom(originalMessage.conversationId, originalMessage.createdAt)
-            sendMessageInternal(trimmed, originalMessage.conversationId)
+            aiChatRepository.deleteMessagesFrom(convId, originalMessage.createdAt)
+            sendMessageInternal(trimmed, convId)
         }
     }
 
@@ -169,65 +190,65 @@ class AiAssistantViewModel @Inject constructor(
         val convId = activeConversationId.value
         activeRequestJobs.remove(convId)?.cancel()
         sendingConversationIds.update { it - convId }
-        if (pendingContext.value?.conversationId == convId) {
-            pendingContext.value = null
-        }
+        streamingTexts.update { it - convId }
+        pendingContexts.update { it - convId }
     }
 
     fun sendMessage(rawText: String) {
         val text = rawText.trim()
         val convId = activeConversationId.value
-        if (text.isEmpty() || convId in sendingConversationIds.value || pendingContext.value?.conversationId == convId) return
+        if (text.isEmpty() || convId in sendingConversationIds.value || convId in pendingContexts.value) return
+        sendingConversationIds.update { it + convId }
         sendMessageInternal(text, convId)
     }
 
     private fun sendMessageInternal(text: String, convId: String) {
         activeRequestJobs.remove(convId)?.cancel()
         activeRequestJobs[convId] = viewModelScope.launch {
-            needsSettingsAttention.value = false
-            val now = System.currentTimeMillis()
-            val prefs = preferencesRepository.preferences.first()
-            val isArabic = prefs.language == AppLanguage.ARABIC
-            val config = AiConfig(
-                provider = prefs.aiProvider,
-                modelName = prefs.aiModelName,
-                customBaseUrl = prefs.aiCustomBaseUrl,
-                hasApiKey = cryptoStorage.hasApiKey(),
-                permissions = prefs.aiPermissions,
-            )
-
-            val existingConv = aiChatRepository.observeConversations().first().firstOrNull { it.id == convId }
-            val convTitle = existingConv?.title ?: text.take(42).let { if (text.length > 42) "$it…" else it }
-            aiChatRepository.upsertConversation(
-                AiConversation(
-                    id = convId,
-                    title = convTitle,
-                    createdAt = existingConv?.createdAt ?: now,
-                    updatedAt = now,
-                ),
-            )
-
-            val userMsg = AiChatMessage(
-                id = UUID.randomUUID().toString(),
-                conversationId = convId,
-                role = AiMessageRole.USER,
-                content = text,
-                createdAt = now,
-            )
-            aiChatRepository.saveMessage(userMsg)
-
-            val apiKey = cryptoStorage.getApiKey()
-            if (apiKey.isNullOrBlank()) {
-                needsSettingsAttention.value = true
-                saveErrorMessage(
-                    convId = convId,
-                    text = formatErrorMessage(AiApiException(AiErrorCode.MISSING_API_KEY, ""), isArabic),
-                )
-                return@launch
-            }
-
-            sendingConversationIds.update { it + convId }
             try {
+                needsSettingsAttention.value = false
+                val now = System.currentTimeMillis()
+                val prefs = preferencesRepository.preferences.first()
+                val isArabic = prefs.language == AppLanguage.ARABIC
+                val hasKey = cryptoStorage.hasApiKey(prefs.aiProvider)
+                val config = AiConfig(
+                    provider = prefs.aiProvider,
+                    modelName = prefs.aiModelName,
+                    customBaseUrl = prefs.aiCustomBaseUrl,
+                    hasApiKey = hasKey,
+                    permissions = prefs.aiPermissions,
+                )
+
+                val existingConv = aiChatRepository.observeConversations().first().firstOrNull { it.id == convId }
+                val convTitle = existingConv?.title ?: text.take(42).let { if (text.length > 42) "$it…" else it }
+                aiChatRepository.upsertConversation(
+                    AiConversation(
+                        id = convId,
+                        title = convTitle,
+                        createdAt = existingConv?.createdAt ?: now,
+                        updatedAt = now,
+                    ),
+                )
+
+                val userMsg = AiChatMessage(
+                    id = UUID.randomUUID().toString(),
+                    conversationId = convId,
+                    role = AiMessageRole.USER,
+                    content = text,
+                    createdAt = now,
+                )
+                aiChatRepository.saveMessage(userMsg)
+
+                val apiKey = cryptoStorage.getApiKey(prefs.aiProvider).orEmpty()
+                if (apiKey.isBlank() && !prefs.aiProvider.allowsEmptyApiKey(prefs.aiCustomBaseUrl)) {
+                    needsSettingsAttention.value = true
+                    saveErrorMessage(
+                        convId = convId,
+                        text = formatErrorMessage(AiApiException(AiErrorCode.MISSING_API_KEY, ""), isArabic),
+                    )
+                    return@launch
+                }
+
                 val history = aiChatRepository.observeMessages(convId).first()
                     .filter { !it.isError && it.id != userMsg.id }
                     .takeLast(MAX_HISTORY_MESSAGES)
@@ -254,17 +275,18 @@ class AiAssistantViewModel @Inject constructor(
                 )
             } finally {
                 sendingConversationIds.update { it - convId }
+                streamingTexts.update { it - convId }
                 activeRequestJobs.remove(convId)
             }
         }
     }
 
     fun confirmPendingAction() {
-        val ctx = pendingContext.value ?: return
-        pendingContext.value = null
-        val convId = ctx.conversationId
+        val convId = activeConversationId.value
+        val ctx = pendingContexts.value[convId] ?: return
+        pendingContexts.update { it - convId }
+        sendingConversationIds.update { it + convId }
         activeRequestJobs[convId] = viewModelScope.launch {
-            sendingConversationIds.update { it + convId }
             try {
                 val latestPermissions = preferencesRepository.preferences.first().aiPermissions
                 val updatedConfig = ctx.config.copy(permissions = latestPermissions)
@@ -273,53 +295,90 @@ class AiAssistantViewModel @Inject constructor(
                     permissions = latestPermissions,
                     isArabic = ctx.isArabic,
                 )
-                val updatedActions = ctx.actionsSummary + listOfNotNull(outcome.actionSummary)
-                val updatedTurns = ctx.turnMessages + AiTurnMessage.ToolResult(
-                    toolCallId = ctx.confirmation.id,
-                    toolName = ctx.confirmation.toolName,
-                    resultJson = outcome.resultJson,
-                )
-                runCompletionLoop(
+                val updatedActions = ctx.actionsSummary.toMutableList().apply {
+                    outcome.actionSummary?.let { add(it) }
+                }
+                val updatedTurns = ctx.turnMessages.toMutableList().apply {
+                    add(
+                        AiTurnMessage.ToolResult(
+                            toolCallId = ctx.confirmation.id,
+                            toolName = ctx.confirmation.toolName,
+                            resultJson = outcome.resultJson,
+                        ),
+                    )
+                }
+                val paused = processRemainingToolCalls(
                     convId = convId,
-                    turnMessages = updatedTurns,
-                    actionsSummary = updatedActions,
+                    remainingCalls = ctx.remainingCalls,
+                    workingTurns = updatedTurns,
+                    workingActions = updatedActions,
                     config = updatedConfig,
                     apiKey = ctx.apiKey,
                     isArabic = ctx.isArabic,
-                    startIteration = ctx.iteration + 1,
+                    iteration = ctx.iteration,
                 )
+                if (!paused) {
+                    runCompletionLoop(
+                        convId = convId,
+                        turnMessages = updatedTurns,
+                        actionsSummary = updatedActions,
+                        config = updatedConfig,
+                        apiKey = ctx.apiKey,
+                        isArabic = ctx.isArabic,
+                        startIteration = ctx.iteration + 1,
+                    )
+                }
             } finally {
                 sendingConversationIds.update { it - convId }
+                streamingTexts.update { it - convId }
                 activeRequestJobs.remove(convId)
             }
         }
     }
 
     fun dismissPendingAction() {
-        val ctx = pendingContext.value ?: return
-        pendingContext.value = null
-        val convId = ctx.conversationId
+        val convId = activeConversationId.value
+        val ctx = pendingContexts.value[convId] ?: return
+        pendingContexts.update { it - convId }
+        sendingConversationIds.update { it + convId }
         activeRequestJobs[convId] = viewModelScope.launch {
-            sendingConversationIds.update { it + convId }
             try {
                 val latestPermissions = preferencesRepository.preferences.first().aiPermissions
                 val updatedConfig = ctx.config.copy(permissions = latestPermissions)
-                val updatedTurns = ctx.turnMessages + AiTurnMessage.ToolResult(
-                    toolCallId = ctx.confirmation.id,
-                    toolName = ctx.confirmation.toolName,
-                    resultJson = """{"status":"cancelled_by_user"}""",
-                )
-                runCompletionLoop(
+                val updatedActions = ctx.actionsSummary.toMutableList()
+                val updatedTurns = ctx.turnMessages.toMutableList().apply {
+                    add(
+                        AiTurnMessage.ToolResult(
+                            toolCallId = ctx.confirmation.id,
+                            toolName = ctx.confirmation.toolName,
+                            resultJson = """{"status":"cancelled_by_user"}""",
+                        ),
+                    )
+                }
+                val paused = processRemainingToolCalls(
                     convId = convId,
-                    turnMessages = updatedTurns,
-                    actionsSummary = ctx.actionsSummary,
+                    remainingCalls = ctx.remainingCalls,
+                    workingTurns = updatedTurns,
+                    workingActions = updatedActions,
                     config = updatedConfig,
                     apiKey = ctx.apiKey,
                     isArabic = ctx.isArabic,
-                    startIteration = ctx.iteration + 1,
+                    iteration = ctx.iteration,
                 )
+                if (!paused) {
+                    runCompletionLoop(
+                        convId = convId,
+                        turnMessages = updatedTurns,
+                        actionsSummary = updatedActions,
+                        config = updatedConfig,
+                        apiKey = ctx.apiKey,
+                        isArabic = ctx.isArabic,
+                        startIteration = ctx.iteration + 1,
+                    )
+                }
             } finally {
                 sendingConversationIds.update { it - convId }
+                streamingTexts.update { it - convId }
                 activeRequestJobs.remove(convId)
             }
         }
@@ -328,6 +387,51 @@ class AiAssistantViewModel @Inject constructor(
     fun clearChat() {
         val convId = activeConversationId.value
         deleteConversation(convId)
+    }
+
+    private suspend fun processRemainingToolCalls(
+        convId: String,
+        remainingCalls: List<AiToolCall>,
+        workingTurns: MutableList<AiTurnMessage>,
+        workingActions: MutableList<String>,
+        config: AiConfig,
+        apiKey: String,
+        isArabic: Boolean,
+        iteration: Int,
+    ): Boolean {
+        remainingCalls.forEachIndexed { idx, call ->
+            when (val outcome = toolExecutor.executeTool(call, config.permissions, isArabic)) {
+                is ToolExecutionOutcome.Completed -> {
+                    outcome.actionSummary?.let { workingActions.add(it) }
+                    workingTurns.add(
+                        AiTurnMessage.ToolResult(
+                            toolCallId = call.id,
+                            toolName = call.name,
+                            resultJson = outcome.resultJson,
+                        ),
+                    )
+                }
+                is ToolExecutionOutcome.NeedsConfirmation -> {
+                    pendingContexts.update { map ->
+                        map + (
+                            convId to PendingLoopContext(
+                                conversationId = convId,
+                                confirmation = outcome.confirmation,
+                                remainingCalls = remainingCalls.drop(idx + 1),
+                                turnMessages = workingTurns.toList(),
+                                actionsSummary = workingActions.toList(),
+                                config = config,
+                                apiKey = apiKey,
+                                isArabic = isArabic,
+                                iteration = iteration,
+                            )
+                            )
+                    }
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     private suspend fun runCompletionLoop(
@@ -345,12 +449,18 @@ class AiAssistantViewModel @Inject constructor(
 
         try {
             for (iteration in startIteration until MAX_TOOL_ITERATIONS) {
-                val result = apiClient.completeChat(
+                streamingTexts.update { it - convId }
+                val streamBuffer = StringBuilder()
+                val result = apiClient.streamChat(
                     config = config,
                     apiKey = apiKey,
                     messages = workingTurns,
                     tools = tools,
-                )
+                ) { delta ->
+                    streamBuffer.append(delta)
+                    streamingTexts.update { map -> map + (convId to streamBuffer.toString()) }
+                }
+                streamingTexts.update { it - convId }
 
                 if (result.toolCalls.isEmpty()) {
                     val replyText = result.text?.trim().orEmpty().ifEmpty {
@@ -373,33 +483,17 @@ class AiAssistantViewModel @Inject constructor(
                 val boundedCalls = result.toolCalls.take(MAX_TOOL_CALLS_PER_TURN)
                 workingTurns.add(AiTurnMessage.Assistant(text = result.text, toolCalls = boundedCalls))
 
-                for (call in boundedCalls) {
-                    when (val outcome = toolExecutor.executeTool(call, config.permissions, isArabic)) {
-                        is ToolExecutionOutcome.Completed -> {
-                            outcome.actionSummary?.let { workingActions.add(it) }
-                            workingTurns.add(
-                                AiTurnMessage.ToolResult(
-                                    toolCallId = call.id,
-                                    toolName = call.name,
-                                    resultJson = outcome.resultJson,
-                                ),
-                            )
-                        }
-                        is ToolExecutionOutcome.NeedsConfirmation -> {
-                            pendingContext.value = PendingLoopContext(
-                                conversationId = convId,
-                                confirmation = outcome.confirmation,
-                                turnMessages = workingTurns.toList(),
-                                actionsSummary = workingActions.toList(),
-                                config = config,
-                                apiKey = apiKey,
-                                isArabic = isArabic,
-                                iteration = iteration,
-                            )
-                            return
-                        }
-                    }
-                }
+                val paused = processRemainingToolCalls(
+                    convId = convId,
+                    remainingCalls = boundedCalls,
+                    workingTurns = workingTurns,
+                    workingActions = workingActions,
+                    config = config,
+                    apiKey = apiKey,
+                    isArabic = isArabic,
+                    iteration = iteration,
+                )
+                if (paused) return
             }
 
             aiChatRepository.saveMessage(
@@ -455,6 +549,7 @@ class AiAssistantViewModel @Inject constructor(
     }
 
     private fun buildSystemPrompt(permissions: AiPermissions, isArabic: Boolean): String {
+        val today = LocalDate.now()
         val permSummary = buildList {
             if (permissions.allowReadWorkoutData) add("read_data")
             if (permissions.allowCreate) add("create")
@@ -465,6 +560,7 @@ class AiAssistantViewModel @Inject constructor(
         return if (isArabic) {
             """
             أنت مدرب لياقة بدنية ذكي متخصص داخل تطبيق هِمّة (Himma) فقط.
+            تاريخ اليوم هو $today (اليوم: ${today.dayOfWeek.name}).
             أجب باللغة العربية بأسلوب واضح ومختصر وعملي.
             قواعد صارمة للنطاق:
             - أجب فقط على الأسئلة المتعلقة باللياقة البدنية، التمارين، الجيم، الروتينات، الجداول الأسبوعية، الأداء الرياضي، الاستشفاء، والتغذية الرياضية.
@@ -478,6 +574,7 @@ class AiAssistantViewModel @Inject constructor(
         } else {
             """
             You are a dedicated fitness coach inside the Himma app ONLY.
+            Today's date is $today (day of week: ${today.dayOfWeek.name}).
             Reply concisely, clearly, and practically.
             Strict scope rules:
             - ONLY answer questions related to fitness, gym workouts, exercises, routines, weekly schedules, training analytics, recovery, and sports nutrition.
@@ -536,12 +633,13 @@ class AiAssistantViewModel @Inject constructor(
         }
     }
 
-    private data class Quint<A, B, C, D, E>(
-        val first: A,
-        val second: B,
-        val third: C,
-        val fourth: D,
-        val fifth: E,
+    private data class UiExtras(
+        val prefs: com.himma.app.core.datastore.UserPreferences,
+        val configuredProviders: Set<com.himma.app.domain.model.AiProvider>,
+        val sendingIds: Set<String>,
+        val streamingTexts: Map<String, String>,
+        val pendingContexts: Map<String, PendingLoopContext>,
+        val attention: Boolean,
     )
 
     private companion object {

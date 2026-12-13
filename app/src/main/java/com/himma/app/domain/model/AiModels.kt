@@ -7,7 +7,7 @@ enum class AiProvider(
 ) {
     GEMINI(
         key = "gemini",
-        defaultModel = "gemini-4-hydrogen",
+        defaultModel = "gemini-flash-lite-latest",
         defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta",
     ),
     OPENAI(
@@ -20,6 +20,12 @@ enum class AiProvider(
         defaultModel = "gpt-4o-mini",
         defaultBaseUrl = "",
     );
+
+    fun allowsEmptyApiKey(customBaseUrl: String): Boolean {
+        if (this != CUSTOM_OPENAI) return false
+        val host = runCatching { java.net.URI(customBaseUrl.trim()).host?.lowercase() }.getOrNull()
+        return host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]" || host == "10.0.2.2"
+    }
 
     companion object {
         fun fromKey(key: String?): AiProvider {

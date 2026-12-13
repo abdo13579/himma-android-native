@@ -5,9 +5,13 @@ import com.himma.app.domain.model.AiConfig
 import com.himma.app.domain.model.AiErrorCode
 import com.himma.app.domain.model.AiProvider
 import java.io.ByteArrayInputStream
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AiApiClientTest {
@@ -92,15 +96,124 @@ class AiApiClientTest {
     }
 
     @Test
-    fun `readStreamBounded succeeds within limit and throws INVALID_RESPONSE when exceeded`() {
+    fun `readStreamBounded succeeds within limit and throws INVALID_RESPONSE when exceeded`() = runTest {
         val okBytes = "hello".toByteArray(Charsets.UTF_8)
         assertEquals("hello", client.readStreamBounded(ByteArrayInputStream(okBytes), 10))
 
         val tooLarge = ByteArray(16) { 'a'.code.toByte() }
         val ex = assertThrows(AiApiException::class.java) {
-            client.readStreamBounded(ByteArrayInputStream(tooLarge), 10)
+            kotlinx.coroutines.runBlocking {
+                client.readStreamBounded(ByteArrayInputStream(tooLarge), 10)
+            }
         }
         assertEquals(AiErrorCode.INVALID_RESPONSE, ex.code)
+    }
+
+    @Test
+    fun `parseOpenAiResponse handles JsonNull tool_calls and object arguments safely`() {
+        val raw = """
+            {
+              "choices": [
+                {
+                  "message": {
+                    "role": "assistant",
+                    "content": "Ready!",
+                    "tool_calls": null
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val result = client.parseOpenAiResponse(raw)
+        assertEquals("Ready!", result.text)
+        assertTrue(result.toolCalls.isEmpty())
+    }
+
+    @Test
+    fun `parseGeminiResponse filters thought parts and throws on SAFETY block`() {
+        val thoughtRaw = """
+            {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      { "text": "Internal reasoning...", "thought": true },
+                      { "text": "Here is your plan." }
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val res = client.parseGeminiResponse(thoughtRaw)
+        assertEquals("Here is your plan.", res.text)
+
+        val safetyRaw = """
+            {
+              "candidates": [
+                {
+                  "finishReason": "SAFETY"
+                }
+              ]
+            }
+        """.trimIndent()
+        val ex = assertThrows(AiApiException::class.java) {
+            client.parseGeminiResponse(safetyRaw)
+        }
+        assertEquals(AiErrorCode.BAD_REQUEST, ex.code)
+    }
+
+    @Test
+    fun `buildGeminiRequestBody groups consecutive ToolResult turns into one user turn`() {
+        val body = client.buildGeminiRequestBody(
+            messages = listOf(
+                AiTurnMessage.User("Check both"),
+                AiTurnMessage.ToolResult("c1", "get_user_context", """{"ok":true}"""),
+                AiTurnMessage.ToolResult("c2", "get_workout_history", """{"count":3}"""),
+            ),
+            tools = emptyList(),
+        )
+        val contents = body["contents"]!!.jsonArray
+        assertEquals(2, contents.size)
+        val parts = contents[1].jsonObject["parts"]!!.jsonArray
+        assertEquals(2, parts.size)
+    }
+
+    @Test
+    fun `parseGeminiSseStream and parseOpenAiSseStream emit deltas and assemble tool calls`() = runTest {
+        val geminiSse = """
+            data: {"candidates":[{"content":{"parts":[{"text":"Think","thought":true}]}}]}
+
+            data: {"candidates":[{"content":{"parts":[{"text":"Hello "}]}}]}
+
+            data: {"candidates":[{"content":{"parts":[{"text":"Coach!"}]}}]}
+
+        """.trimIndent()
+        val geminiDeltas = mutableListOf<String>()
+        val geminiResult = client.parseGeminiSseStream(ByteArrayInputStream(geminiSse.toByteArray())) {
+            geminiDeltas += it
+        }
+        assertEquals(listOf("Hello ", "Coach!"), geminiDeltas)
+        assertEquals("Hello Coach!", geminiResult.text)
+
+        val openAiSse = """
+            data: {"choices":[{"delta":{"content":"Hi "}}]}
+
+            data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"tc1","function":{"name":"search_exercises","arguments":"{\"query\":"}}]}}]}
+
+            data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"bench\"}"}}]}}]}
+
+            data: [DONE]
+
+        """.trimIndent()
+        val openAiDeltas = mutableListOf<String>()
+        val openAiResult = client.parseOpenAiSseStream(ByteArrayInputStream(openAiSse.toByteArray())) {
+            openAiDeltas += it
+        }
+        assertEquals(listOf("Hi "), openAiDeltas)
+        assertEquals(1, openAiResult.toolCalls.size)
+        assertEquals("search_exercises", openAiResult.toolCalls.first().name)
+        assertEquals("""{"query":"bench"}""", openAiResult.toolCalls.first().argumentsJson)
     }
 
     @Test

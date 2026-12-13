@@ -36,6 +36,7 @@ import com.himma.app.domain.model.BackupPreview
 import com.himma.app.domain.model.BackupProfile
 import com.himma.app.domain.model.BackupRoutine
 import com.himma.app.domain.model.BackupRoutineExercise
+import com.himma.app.domain.model.BackupSection
 import com.himma.app.domain.model.BackupValidationError
 import com.himma.app.domain.model.BackupValidationException
 import com.himma.app.domain.model.BackupWeeklyScheduleEntry
@@ -140,6 +141,7 @@ class LocalBackupRepository @Inject constructor(
             schemaVersion = HimmaBackupDocument.CURRENT_SCHEMA_VERSION,
             exportedAt = System.currentTimeMillis(),
             appVersion = BuildConfig.VERSION_NAME,
+            includedSections = options.toIncludedSections(),
             profile = profile?.let {
                 BackupProfile(
                     displayName = it.displayName,
@@ -342,7 +344,8 @@ class LocalBackupRepository @Inject constructor(
             }
         }
 
-        if (mode == RestoreMode.REPLACE) {
+        val sections = document.includedSections ?: BackupSection.entries.toSet()
+        if (mode == RestoreMode.REPLACE && BackupSection.PREFERENCES in sections) {
             document.preferences?.let { prefs ->
                 preferencesRepository.restorePreferences(
                     language = AppLanguage.fromTag(prefs.languageTag),
@@ -379,128 +382,192 @@ class LocalBackupRepository @Inject constructor(
     override fun hasLocalAutoSnapshot(): Boolean = latestAutoSnapshotFile.exists()
 
     internal suspend fun applyReplaceRestore(document: HimmaBackupDocument): RestoreSummary {
-        aiChatDao.clearAllMessages()
-        aiChatDao.clearAllConversations()
-        analyticsDao.deleteAllPersonalRecords()
-        analyticsDao.deleteAllBodyWeights()
-        workoutDao.deleteAllWorkouts()
-        weeklyScheduleDao.deleteAll()
-        routineDao.deleteAllRoutines()
-        exerciseDao.deleteAllCustomExercises()
-        userProfileDao.deleteProfile()
+        val sections = document.includedSections ?: BackupSection.entries.toSet()
+
+        if (BackupSection.AI_CHAT in sections) {
+            aiChatDao.clearAllMessages()
+            aiChatDao.clearAllConversations()
+        }
+        if (BackupSection.PROFILE_AND_STATS in sections) {
+            analyticsDao.deleteAllPersonalRecords()
+            analyticsDao.deleteAllBodyWeights()
+            userProfileDao.deleteProfile()
+        }
+        if (BackupSection.WORKOUTS in sections) {
+            workoutDao.deleteAllWorkouts()
+        }
+        if (BackupSection.WEEKLY_SCHEDULE in sections) {
+            weeklyScheduleDao.deleteAll()
+        }
+        if (BackupSection.ROUTINES in sections) {
+            routineDao.deleteAllRoutines()
+        }
+        if (BackupSection.CUSTOM_EXERCISES in sections) {
+            exerciseDao.deleteAllCustomExercises()
+        }
 
         val seedExerciseIds = exerciseDao.getSeedExerciseIdsOnce().toSet()
-        val customEntities = document.customExercises
-            .filter { it.id !in seedExerciseIds }
-            .map { it.toEntity() }
-        if (customEntities.isNotEmpty()) {
-            exerciseDao.upsertAll(customEntities)
+        val customEntities = if (BackupSection.CUSTOM_EXERCISES in sections) {
+            document.customExercises
+                .filter { it.id !in seedExerciseIds }
+                .map { it.toEntity() }
+                .also { if (it.isNotEmpty()) exerciseDao.upsertAll(it) }
+        } else {
+            emptyList()
         }
 
         val validExerciseIds = exerciseDao.getAllExerciseIdsOnce().toSet()
 
-        val routineEntities = document.routines.map { it.toEntity() }
-        if (routineEntities.isNotEmpty()) {
-            routineDao.upsertRoutines(routineEntities)
-        }
-
-        val (validRoutineExercises, skippedRoutineEx) = document.routineExercises
-            .partition { it.exerciseId in validExerciseIds }
-        if (validRoutineExercises.isNotEmpty()) {
-            routineDao.insertRoutineExercises(validRoutineExercises.map { it.toEntity() })
-        }
-
-        val restoredRoutineIds = routineEntities.map { it.id }.toSet()
-        val activeRestoredRoutineIds = routineEntities.filter { !it.isDeleted }.map { it.id }.toSet()
-        val scheduleEntities = document.weeklySchedule.mapNotNull { it.toEntityOrNull(activeRestoredRoutineIds) }
-        if (scheduleEntities.isNotEmpty()) {
-            weeklyScheduleDao.upsertAll(scheduleEntities)
-        }
-        var draftSeen = false
-        val workoutEntities = document.workouts.mapNotNull { workout ->
-            if (!workout.isCompleted) {
-                if (draftSeen) return@mapNotNull null
-                draftSeen = true
+        val routineEntities = if (BackupSection.ROUTINES in sections) {
+            document.routines.map { it.toEntity() }.also {
+                if (it.isNotEmpty()) routineDao.upsertRoutines(it)
             }
-            workout.toEntity(restoredRoutineIds)
+        } else {
+            emptyList()
+        }
+
+        val (validRoutineExercises, skippedRoutineEx) = if (BackupSection.ROUTINES in sections) {
+            document.routineExercises
+                .partition { it.exerciseId in validExerciseIds }
+                .also { (valid, _) ->
+                    if (valid.isNotEmpty()) routineDao.insertRoutineExercises(valid.map { it.toEntity() })
+                }
+        } else {
+            emptyList<BackupRoutineExercise>() to emptyList()
+        }
+
+        val allRoutinesAfter = if (BackupSection.ROUTINES in sections) {
+            routineEntities
+        } else {
+            routineDao.getAllRoutinesOnce()
+        }
+        val existingRoutineIds = allRoutinesAfter.map { it.id }.toSet()
+        val activeRoutineIds = allRoutinesAfter.filter { !it.isDeleted }.map { it.id }.toSet()
+
+        val scheduleEntities = if (BackupSection.WEEKLY_SCHEDULE in sections) {
+            document.weeklySchedule.mapNotNull { it.toEntityOrNull(activeRoutineIds) }.also {
+                if (it.isNotEmpty()) weeklyScheduleDao.upsertAll(it)
+            }
+        } else {
+            emptyList()
+        }
+
+        var draftSeen = false
+        val workoutEntities = if (BackupSection.WORKOUTS in sections) {
+            document.workouts.mapNotNull { workout ->
+                if (!workout.isCompleted) {
+                    if (draftSeen) return@mapNotNull null
+                    draftSeen = true
+                }
+                workout.toEntity(existingRoutineIds)
+            }.also {
+                if (it.isNotEmpty()) workoutDao.upsertWorkouts(it)
+            }
+        } else {
+            emptyList()
         }
         val acceptedWorkoutIds = workoutEntities.map { it.id }.toSet()
-        if (workoutEntities.isNotEmpty()) {
-            workoutDao.upsertWorkouts(workoutEntities)
+
+        val (validSets, skippedWorkoutSets) = if (BackupSection.WORKOUTS in sections) {
+            val candidateSets = document.workoutSets.filter { it.workoutId in acceptedWorkoutIds }
+            candidateSets.partition { it.exerciseId in validExerciseIds }.also { (valid, _) ->
+                if (valid.isNotEmpty()) workoutDao.insertSets(valid.map { it.toEntity() })
+            }
+        } else {
+            emptyList<BackupWorkoutSet>() to emptyList()
         }
 
-        val candidateSets = document.workoutSets.filter { it.workoutId in acceptedWorkoutIds }
-        val (validSets, skippedWorkoutSets) = candidateSets
-            .partition { it.exerciseId in validExerciseIds }
-        if (validSets.isNotEmpty()) {
-            workoutDao.insertSets(validSets.map { it.toEntity() })
-        }
-
-        document.profile?.let { profile ->
-            userProfileDao.upsertProfile(
-                UserProfileEntity(
-                    id = UserProfileEntity.SINGLETON_PROFILE_ID,
-                    displayName = profile.displayName,
-                    bodyWeightKg = profile.bodyWeightKg,
-                    createdAt = profile.createdAt,
-                    updatedAt = profile.updatedAt,
-                ),
-            )
-        }
-
-        val validPrs = document.personalRecords
-            .filter { it.exerciseId in validExerciseIds }
-            .map { pr ->
-                PersonalRecordEntity(
-                    id = pr.id,
-                    exerciseId = pr.exerciseId,
-                    maxWeightKg = pr.maxWeightKg,
-                    maxVolumeSetKg = pr.maxVolumeSetKg,
-                    estimated1rmKg = pr.estimated1rmKg,
-                    achievedAt = pr.achievedAt,
-                    workoutId = pr.workoutId?.takeIf { it in acceptedWorkoutIds },
+        if (BackupSection.PROFILE_AND_STATS in sections) {
+            document.profile?.let { profile ->
+                userProfileDao.upsertProfile(
+                    UserProfileEntity(
+                        id = UserProfileEntity.SINGLETON_PROFILE_ID,
+                        displayName = profile.displayName,
+                        bodyWeightKg = profile.bodyWeightKg,
+                        createdAt = profile.createdAt,
+                        updatedAt = profile.updatedAt,
+                    ),
                 )
             }
-        if (validPrs.isNotEmpty()) {
-            analyticsDao.upsertPersonalRecords(validPrs)
+
+            val allWorkoutIds = if (BackupSection.WORKOUTS in sections) {
+                acceptedWorkoutIds
+            } else {
+                workoutDao.getAllWorkoutsOnce().map { it.id }.toSet()
+            }
+            val validPrs = document.personalRecords
+                .filter { it.exerciseId in validExerciseIds }
+                .map { pr ->
+                    PersonalRecordEntity(
+                        id = pr.id,
+                        exerciseId = pr.exerciseId,
+                        maxWeightKg = pr.maxWeightKg,
+                        maxVolumeSetKg = pr.maxVolumeSetKg,
+                        estimated1rmKg = pr.estimated1rmKg,
+                        achievedAt = pr.achievedAt,
+                        workoutId = pr.workoutId?.takeIf { it in allWorkoutIds },
+                    )
+                }
+            if (validPrs.isNotEmpty()) {
+                analyticsDao.upsertPersonalRecords(validPrs)
+            }
+
+            val bodyWeights = document.bodyWeights.map { bw ->
+                BodyWeightEntity(
+                    id = bw.id,
+                    weightKg = bw.weightKg,
+                    recordedAt = bw.recordedAt,
+                )
+            }
+            if (bodyWeights.isNotEmpty()) {
+                analyticsDao.insertAllBodyWeights(bodyWeights)
+            }
         }
 
-        val bodyWeights = document.bodyWeights.map { bw ->
-            BodyWeightEntity(
-                id = bw.id,
-                weightKg = bw.weightKg,
-                recordedAt = bw.recordedAt,
-            )
-        }
-        if (bodyWeights.isNotEmpty()) {
-            analyticsDao.insertAllBodyWeights(bodyWeights)
-        }
-
-        val convEntities = document.aiConversations.map { conv ->
-            AiConversationEntity(
-                id = conv.id,
-                title = conv.title,
-                createdAt = conv.createdAt,
-                updatedAt = conv.updatedAt,
-            )
-        }
-        if (convEntities.isNotEmpty()) {
-            aiChatDao.insertAllConversations(convEntities)
-        }
-
-        val chatEntities = document.aiChatMessages.map { msg ->
-            AiChatMessageEntity(
-                id = msg.id,
-                conversationId = msg.conversationId,
-                role = msg.role,
-                content = msg.content,
-                actionsSummaryJson = msg.actionsSummaryJson,
-                isError = msg.isError,
-                createdAt = msg.createdAt,
-            )
-        }
-        if (chatEntities.isNotEmpty()) {
-            aiChatDao.insertAll(chatEntities)
+        val chatEntities = if (BackupSection.AI_CHAT in sections) {
+            val explicitConvs = document.aiConversations.map { conv ->
+                AiConversationEntity(
+                    id = conv.id,
+                    title = conv.title,
+                    createdAt = conv.createdAt,
+                    updatedAt = conv.updatedAt,
+                )
+            }
+            val convIds = explicitConvs.map { it.id }.toMutableSet()
+            val messages = document.aiChatMessages.map { msg ->
+                AiChatMessageEntity(
+                    id = msg.id,
+                    conversationId = msg.conversationId,
+                    role = msg.role,
+                    content = msg.content,
+                    actionsSummaryJson = msg.actionsSummaryJson,
+                    isError = msg.isError,
+                    createdAt = msg.createdAt,
+                )
+            }
+            // Synthesize missing parent conversations for legacy/orphan messages
+            val synthesizedConvs = messages
+                .filter { it.conversationId !in convIds }
+                .groupBy { it.conversationId }
+                .map { (convId, msgs) ->
+                    convIds += convId
+                    AiConversationEntity(
+                        id = convId,
+                        title = msgs.firstOrNull()?.content?.take(40).orEmpty().ifBlank { "Chat" },
+                        createdAt = msgs.minOfOrNull { it.createdAt } ?: 0L,
+                        updatedAt = msgs.maxOfOrNull { it.createdAt } ?: 0L,
+                    )
+                }
+            val allConvs = explicitConvs + synthesizedConvs
+            if (allConvs.isNotEmpty()) {
+                aiChatDao.insertAllConversations(allConvs)
+            }
+            if (messages.isNotEmpty()) {
+                aiChatDao.insertAll(messages)
+            }
+            messages
+        } else {
+            emptyList()
         }
 
         return RestoreSummary(
@@ -636,9 +703,12 @@ class LocalBackupRepository @Inject constructor(
             analyticsDao.insertAllBodyWeights(bwToInsert)
         }
 
-        val existingConvIds = aiChatDao.getAllConversationsOnce().map { it.id }.toSet()
-        val convToInsert = document.aiConversations
-            .filter { it.id !in existingConvIds }
+        val existingConvsById = aiChatDao.getAllConversationsOnce().associateBy { it.id }
+        val convToUpsert = document.aiConversations
+            .filter { incoming ->
+                val current = existingConvsById[incoming.id]
+                current == null || incoming.updatedAt > current.updatedAt
+            }
             .map { conv ->
                 AiConversationEntity(
                     id = conv.id,
@@ -647,9 +717,7 @@ class LocalBackupRepository @Inject constructor(
                     updatedAt = conv.updatedAt,
                 )
             }
-        if (convToInsert.isNotEmpty()) {
-            aiChatDao.insertAllConversations(convToInsert)
-        }
+        val knownConvIds = (existingConvsById.keys + convToUpsert.map { it.id }).toMutableSet()
 
         val existingChatIds = aiChatDao.getAllMessagesOnce().map { it.id }.toSet()
         val chatToInsert = document.aiChatMessages
@@ -665,6 +733,22 @@ class LocalBackupRepository @Inject constructor(
                     createdAt = msg.createdAt,
                 )
             }
+        val synthesizedConvs = chatToInsert
+            .filter { it.conversationId !in knownConvIds }
+            .groupBy { it.conversationId }
+            .map { (convId, msgs) ->
+                knownConvIds += convId
+                AiConversationEntity(
+                    id = convId,
+                    title = msgs.firstOrNull()?.content?.take(40).orEmpty().ifBlank { "Chat" },
+                    createdAt = msgs.minOfOrNull { it.createdAt } ?: 0L,
+                    updatedAt = msgs.maxOfOrNull { it.createdAt } ?: 0L,
+                )
+            }
+        val allConvsToUpsert = convToUpsert + synthesizedConvs
+        if (allConvsToUpsert.isNotEmpty()) {
+            aiChatDao.insertAllConversations(allConvsToUpsert)
+        }
         if (chatToInsert.isNotEmpty()) {
             aiChatDao.insertAll(chatToInsert)
         }

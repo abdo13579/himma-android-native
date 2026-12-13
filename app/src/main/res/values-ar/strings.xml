@@ -421,6 +421,8 @@
     <string name="ai_stop">إيقاف الطلب</string>
     <string name="ai_msg_edit">تعديل الرسالة</string>
     <string name="ai_msg_resend">إعادة الإرسال</string>
+    <string name="ai_msg_copy">نسخ</string>
+    <string name="ai_msg_copied">تم النسخ إلى الحافظة</string>
     <string name="ai_msg_delete">حذف الرسالة</string>
     <string name="ai_editing_label">تعديل الرسالة…</string>
     <string name="ai_stopped_notice">تم إيقاف الطلب.</string>

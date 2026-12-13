@@ -186,11 +186,19 @@ object BackupSerializer {
             return false
         }
 
+        val convIds = document.aiConversations.map { it.id }
+        if (convIds.any { it.isBlank() } || convIds.distinct().size != convIds.size) {
+            return false
+        }
+        if (document.aiConversations.any { it.createdAt < 0L || it.updatedAt < 0L }) {
+            return false
+        }
+
         val chatIds = document.aiChatMessages.map { it.id }
         if (chatIds.any { it.isBlank() } || chatIds.distinct().size != chatIds.size) {
             return false
         }
-        if (document.aiChatMessages.any { it.createdAt < 0L }) {
+        if (document.aiChatMessages.any { it.createdAt < 0L || it.conversationId.isBlank() }) {
             return false
         }
 

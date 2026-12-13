@@ -13,6 +13,7 @@ import com.himma.app.core.database.entity.AiConversationEntity
 import com.himma.app.domain.model.AiApiException
 import com.himma.app.domain.model.AiErrorCode
 import com.himma.app.domain.model.AiMessageRole
+import com.himma.app.domain.model.AiProvider
 import com.himma.app.domain.model.AppLanguage
 import com.himma.app.domain.model.PendingAiConfirmation
 import com.himma.app.features.onboarding.FakeUserPreferencesRepository
@@ -51,7 +52,7 @@ class AiAssistantViewModelTest {
     private lateinit var cryptoStorage: AiCryptoStorage
     private lateinit var apiClient: AiApiClient
     private lateinit var toolExecutor: AiWorkoutToolExecutor
-    private val hasApiKeyFlow = MutableStateFlow(true)
+    private val configuredProvidersFlow = MutableStateFlow(setOf(AiProvider.GEMINI))
 
     @Before
     fun setup() {
@@ -59,14 +60,18 @@ class AiAssistantViewModelTest {
         fakeDao = FakeAiChatDao()
         chatRepository = AiChatRepository(fakeDao, testDispatcher)
         fakePrefsRepo = FakeUserPreferencesRepository()
-        hasApiKeyFlow.value = true
+        configuredProvidersFlow.value = setOf(AiProvider.GEMINI)
 
         cryptoStorage = Mockito.mock(AiCryptoStorage::class.java)
-        Mockito.`when`(cryptoStorage.hasApiKeyFlow).thenReturn(hasApiKeyFlow)
-        Mockito.`when`(cryptoStorage.hasApiKey()).thenAnswer { hasApiKeyFlow.value }
+        Mockito.`when`(cryptoStorage.configuredProvidersFlow).thenReturn(configuredProvidersFlow)
+        Mockito.`when`(cryptoStorage.hasApiKey(anyNonNull())).thenAnswer { invocation ->
+            val provider = invocation.arguments[0] as AiProvider
+            provider in configuredProvidersFlow.value
+        }
         runBlocking {
-            Mockito.`when`(cryptoStorage.getApiKey()).thenAnswer {
-                if (hasApiKeyFlow.value) "test-api-key" else null
+            Mockito.`when`(cryptoStorage.getApiKey(anyNonNull())).thenAnswer { invocation ->
+                val provider = invocation.arguments[0] as AiProvider
+                if (provider in configuredProvidersFlow.value) "test-api-key" else null
             }
         }
 
@@ -109,7 +114,7 @@ class AiAssistantViewModelTest {
     @Test
     fun `sendMessage persists user and assistant replies on success`() = runTest {
         Mockito.`when`(
-            apiClient.completeChat(anyNonNull(), anyNonNull(), anyNonNull(), anyNonNull()),
+            apiClient.streamChat(anyNonNull(), anyNonNull(), anyNonNull(), anyNonNull(), anyNonNull()),
         ).thenReturn(AiCompletionResult(text = "Start with 3x10 bench press.", toolCalls = emptyList()))
 
         val viewModel = createViewModel()
@@ -135,7 +140,7 @@ class AiAssistantViewModelTest {
 
     @Test
     fun `sendMessage without api key flags settings attention and saves error message`() = runTest {
-        hasApiKeyFlow.value = false
+        configuredProvidersFlow.value = emptySet()
         val viewModel = createViewModel()
         val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect()
@@ -155,7 +160,7 @@ class AiAssistantViewModelTest {
     @Test
     fun `sendMessage sets needsSettingsAttention when provider returns INVALID_API_KEY`() = runTest {
         Mockito.`when`(
-            apiClient.completeChat(anyNonNull(), anyNonNull(), anyNonNull(), anyNonNull()),
+            apiClient.streamChat(anyNonNull(), anyNonNull(), anyNonNull(), anyNonNull(), anyNonNull()),
         ).thenAnswer { throw AiApiException(AiErrorCode.INVALID_API_KEY, "Unauthorized") }
 
         val viewModel = createViewModel()
@@ -185,7 +190,7 @@ class AiAssistantViewModelTest {
         )
 
         Mockito.`when`(
-            apiClient.completeChat(anyNonNull(), anyNonNull(), anyNonNull(), anyNonNull()),
+            apiClient.streamChat(anyNonNull(), anyNonNull(), anyNonNull(), anyNonNull(), anyNonNull()),
         ).thenReturn(
             AiCompletionResult(text = null, toolCalls = listOf(deleteCall)),
             AiCompletionResult(text = "Routine deleted.", toolCalls = emptyList()),
@@ -230,7 +235,7 @@ class AiAssistantViewModelTest {
         )
 
         Mockito.`when`(
-            apiClient.completeChat(anyNonNull(), anyNonNull(), anyNonNull(), anyNonNull()),
+            apiClient.streamChat(anyNonNull(), anyNonNull(), anyNonNull(), anyNonNull(), anyNonNull()),
         ).thenReturn(
             AiCompletionResult(text = null, toolCalls = listOf(deleteCall)),
             AiCompletionResult(text = "Okay, kept your routine.", toolCalls = emptyList()),
@@ -292,7 +297,7 @@ class AiAssistantViewModelTest {
     @Test
     fun `deleteMessage and editAndResendMessage update message history`() = runTest {
         Mockito.`when`(
-            apiClient.completeChat(anyNonNull(), anyNonNull(), anyNonNull(), anyNonNull()),
+            apiClient.streamChat(anyNonNull(), anyNonNull(), anyNonNull(), anyNonNull(), anyNonNull()),
         ).thenReturn(
             AiCompletionResult(text = "First answer", toolCalls = emptyList()),
             AiCompletionResult(text = "Updated answer", toolCalls = emptyList()),
@@ -335,7 +340,7 @@ class AiAssistantViewModelTest {
 
     @Test
     fun `language preference propagates to error formatting`() = runTest {
-        hasApiKeyFlow.value = false
+        configuredProvidersFlow.value = emptySet()
         fakePrefsRepo.setLanguage(AppLanguage.ENGLISH)
         val viewModel = createViewModel()
         val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
@@ -347,6 +352,65 @@ class AiAssistantViewModelTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.uiState.value.messages.last().content.contains("API key"))
+        collector.cancel()
+    }
+
+    @Test
+    fun `switching conversations preserves pendingConfirmation per conversation`() = runTest {
+        val deleteCall = AiToolCall(id = "tc_keep", name = "delete_routine", argumentsJson = """{"routineId":"r1"}""")
+        val confirmation = PendingAiConfirmation(
+            id = "tc_keep",
+            toolName = "delete_routine",
+            title = "Delete Routine",
+            description = "Delete Push",
+            argumentsJson = """{"routineId":"r1"}""",
+        )
+        Mockito.`when`(
+            apiClient.streamChat(anyNonNull(), anyNonNull(), anyNonNull(), anyNonNull(), anyNonNull()),
+        ).thenReturn(AiCompletionResult(text = null, toolCalls = listOf(deleteCall)))
+        Mockito.`when`(
+            toolExecutor.executeTool(anyNonNull(), anyNonNull(), Mockito.anyBoolean()),
+        ).thenReturn(ToolExecutionOutcome.NeedsConfirmation(confirmation))
+
+        val viewModel = createViewModel()
+        val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect()
+        }
+        advanceUntilIdle()
+        val conv1Id = viewModel.uiState.value.activeConversationId
+
+        viewModel.sendMessage("Delete push")
+        advanceUntilIdle()
+        assertEquals(confirmation, viewModel.uiState.value.pendingConfirmation)
+
+        viewModel.startNewConversation()
+        advanceUntilIdle()
+        assertNull(viewModel.uiState.value.pendingConfirmation)
+
+        viewModel.selectConversation(conv1Id)
+        advanceUntilIdle()
+        assertEquals(confirmation, viewModel.uiState.value.pendingConfirmation)
+        collector.cancel()
+    }
+
+    @Test
+    fun `rapid double sendMessage only dispatches once while sending`() = runTest {
+        Mockito.`when`(
+            apiClient.streamChat(anyNonNull(), anyNonNull(), anyNonNull(), anyNonNull(), anyNonNull()),
+        ).thenReturn(AiCompletionResult(text = "Answer", toolCalls = emptyList()))
+
+        val viewModel = createViewModel()
+        val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect()
+        }
+        advanceUntilIdle()
+
+        viewModel.sendMessage("First tap")
+        viewModel.sendMessage("Second rapid tap")
+        advanceUntilIdle()
+
+        assertEquals(2, viewModel.uiState.value.messages.size)
+        assertEquals("First tap", viewModel.uiState.value.messages[0].content)
         collector.cancel()
     }
 

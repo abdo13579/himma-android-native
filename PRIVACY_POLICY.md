@@ -24,7 +24,7 @@ Himma includes an optional **AI Coach** feature that is inactive unless you expl
 * **Direct Device-to-Provider Communication:** Requests are sent directly from your device over HTTPS (or optional local loopback endpoints) to the AI provider you choose (such as Google Gemini, OpenAI, or a custom OpenAI-compatible endpoint). Himma does **not** route your requests or API keys through any developer-owned servers.
 * **Local Encrypted Key Storage:** Your API key is encrypted locally on-device using Android Keystore (`AES/GCM/NoPadding`) and is excluded from both Android cloud backups and `.himma.json` backup exports.
 * **Data Transmitted When Used:** When you send a message, test a connection, or fetch models, your prompt and—only if enabled in **AI Permissions**—relevant local workout, routine, or profile context are sent to your chosen provider according to that provider's own privacy policy.
-* **Granular Permissions & Local Chat History:** You can independently toggle AI permissions (Read, Create, Edit, Delete) in Settings, and all AI-initiated deletions require your explicit in-chat confirmation. Chat conversations are stored locally in the private Room database and are only included in manual/auto JSON backups if selected.
+* **Granular Permissions & Local Chat History:** You can independently toggle AI permissions (Read, Create, Edit, Delete) in Settings, and all AI-initiated deletions require your explicit in-chat confirmation. Chat conversations are stored locally in the private Room database and are only included in manual JSON backups if selected (and in local automatic snapshots).
 
 ---
 
@@ -47,7 +47,7 @@ Himma does **not** request access to your contacts, camera, microphone, GPS loca
 ## 4. Data Storage, Backup & Export
 
 * **Local Storage:** All app data is maintained within Android's sandboxed local application storage. No external app can access this data without your explicit permission.
-* **Android System Backup & Device Transfer:** Android's built-in system backup and device-to-device transfer (`allowBackup="true"` with configured backup rules for local database, preferences, and auto-snapshots) is supported solely through Android OS when enabled in your device settings. Himma does not operate or access any developer-hosted cloud servers.
+* **Android System Backup & Device Transfer:** Android's built-in system backup and device-to-device transfer (`allowBackup="true"` with configured backup rules for local database and preferences, while explicitly excluding encrypted API keys and raw `auto_backups` snapshots) is supported solely through Android OS when enabled in your device settings. Himma does not operate or access any developer-hosted cloud servers.
 * **User-Controlled Export & Backup:** When you use the Backup & Restore feature (JSON) or the CSV Export feature, the exported files are saved strictly to the folder or cloud drive you select via Android's native Storage Access Framework (SAF). You maintain full ownership and control over these backup files.
 * **Data Deletion:** Uninstalling the application completely deletes all locally stored data, databases, and preferences from your device.
 

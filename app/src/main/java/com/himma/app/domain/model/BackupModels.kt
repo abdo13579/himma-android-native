@@ -8,6 +8,17 @@ enum class RestoreMode {
 }
 
 @Serializable
+enum class BackupSection {
+    PROFILE_AND_STATS,
+    PREFERENCES,
+    CUSTOM_EXERCISES,
+    ROUTINES,
+    WEEKLY_SCHEDULE,
+    WORKOUTS,
+    AI_CHAT,
+}
+
+@Serializable
 data class CustomExportOptions(
     val exportRoutines: Boolean = true,
     val exportWeeklySchedule: Boolean = true,
@@ -25,6 +36,16 @@ data class CustomExportOptions(
             exportWorkouts ||
             exportProfileAndStats ||
             exportAiChat
+
+    fun toIncludedSections(): Set<BackupSection> = buildSet {
+        if (exportProfileAndStats) add(BackupSection.PROFILE_AND_STATS)
+        if (exportPreferences) add(BackupSection.PREFERENCES)
+        if (exportCustomExercises) add(BackupSection.CUSTOM_EXERCISES)
+        if (exportRoutines) add(BackupSection.ROUTINES)
+        if (exportWeeklySchedule) add(BackupSection.WEEKLY_SCHEDULE)
+        if (exportWorkouts) add(BackupSection.WORKOUTS)
+        if (exportAiChat) add(BackupSection.AI_CHAT)
+    }
 }
 
 enum class BackupValidationError {
@@ -46,6 +67,7 @@ data class HimmaBackupDocument(
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     val exportedAt: Long = 0L,
     val appVersion: String = "0.1.1-beta",
+    val includedSections: Set<BackupSection>? = null,
     val profile: BackupProfile? = null,
     val preferences: BackupPreferences? = null,
     val customExercises: List<BackupExercise> = emptyList(),

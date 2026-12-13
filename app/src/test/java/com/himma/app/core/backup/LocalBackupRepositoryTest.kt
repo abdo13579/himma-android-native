@@ -17,6 +17,7 @@ import com.himma.app.core.database.entity.WeeklyScheduleEntity
 import com.himma.app.domain.model.BackupExercise
 import com.himma.app.domain.model.BackupPersonalRecord
 import com.himma.app.domain.model.BackupRoutine
+import com.himma.app.domain.model.BackupSection
 import com.himma.app.domain.model.BackupWeeklyScheduleEntry
 import com.himma.app.domain.model.HimmaBackupDocument
 import com.himma.app.domain.model.RestoreMode
@@ -322,6 +323,25 @@ class LocalBackupRepositoryTest {
             assertEquals(1, list.size)
             assertEquals("custom_ok", list.first().id)
         }
+    }
+
+    @Test
+    fun `applyReplaceRestore with partial includedSections only wipes and restores selected sections`() = runTest {
+        Mockito.`when`(exerciseDao.getAllExerciseIdsOnce()).thenReturn(listOf("bench-press"))
+        Mockito.`when`(workoutDao.getAllWorkoutsOnce()).thenReturn(emptyList())
+
+        val partialDoc = HimmaBackupDocument(
+            includedSections = setOf(BackupSection.ROUTINES),
+            routines = listOf(BackupRoutine(id = "r1", title = "Pull Day")),
+        )
+
+        val summary = repository.applyReplaceRestore(partialDoc)
+
+        assertEquals(1, summary.restoredRoutines)
+        Mockito.verify(routineDao).deleteAllRoutines()
+        Mockito.verify(workoutDao, Mockito.never()).deleteAllWorkouts()
+        Mockito.verify(aiChatDao, Mockito.never()).clearAllMessages()
+        Mockito.verify(userProfileDao, Mockito.never()).deleteProfile()
     }
 
     private fun <T> captureArg(captor: org.mockito.ArgumentCaptor<T>): T = captor.capture()

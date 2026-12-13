@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.himma.app.domain.model.AiProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -19,7 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 
 /**
- * Encrypts and stores the user's BYOK AI API key locally using Android Keystore AES-GCM.
+ * Encrypts and stores the user's BYOK AI API keys locally per provider using Android Keystore AES-GCM.
  * Keys never leave the device except when explicitly sent to the user's chosen AI endpoint.
  */
 @Singleton
@@ -27,15 +28,22 @@ class AiCryptoStorage @Inject constructor(
     @ApplicationContext context: Context,
 ) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val _hasApiKey = MutableStateFlow(prefs.contains(KEY_ENCRYPTED_API_KEY))
-    val hasApiKeyFlow: Flow<Boolean> = _hasApiKey.asStateFlow()
+    private val _configuredProviders = MutableStateFlow(computeConfiguredProviders())
+    val configuredProvidersFlow: Flow<Set<AiProvider>> = _configuredProviders.asStateFlow()
 
-    fun hasApiKey(): Boolean = _hasApiKey.value
+    private fun computeConfiguredProviders(): Set<AiProvider> {
+        val hasLegacy = prefs.contains(LEGACY_KEY_ENCRYPTED_API_KEY)
+        return AiProvider.entries.filter { provider ->
+            prefs.contains(prefKeyFor(provider)) || (hasLegacy && provider == AiProvider.GEMINI)
+        }.toSet()
+    }
 
-    suspend fun saveApiKey(rawKey: String) = withContext(Dispatchers.IO) {
+    fun hasApiKey(provider: AiProvider): Boolean = provider in _configuredProviders.value
+
+    suspend fun saveApiKey(provider: AiProvider, rawKey: String) = withContext(Dispatchers.IO) {
         val trimmed = rawKey.trim()
         if (trimmed.isEmpty()) {
-            clearApiKey()
+            clearApiKey(provider)
             return@withContext
         }
         val secretKey = getOrCreateSecretKey()
@@ -47,13 +55,28 @@ class AiCryptoStorage @Inject constructor(
         val ivBase64 = Base64.encodeToString(iv, Base64.NO_WRAP)
         val cipherBase64 = Base64.encodeToString(encryptedBytes, Base64.NO_WRAP)
         prefs.edit()
-            .putString(KEY_ENCRYPTED_API_KEY, "$ivBase64:$cipherBase64")
+            .putString(prefKeyFor(provider), "$ivBase64:$cipherBase64")
+            .remove(LEGACY_KEY_ENCRYPTED_API_KEY)
             .apply()
-        _hasApiKey.value = true
+        _configuredProviders.value = computeConfiguredProviders()
     }
 
-    suspend fun getApiKey(): String? = withContext(Dispatchers.IO) {
-        val stored = prefs.getString(KEY_ENCRYPTED_API_KEY, null) ?: return@withContext null
+    suspend fun getApiKey(provider: AiProvider): String? = withContext(Dispatchers.IO) {
+        var stored = prefs.getString(prefKeyFor(provider), null)
+        if (stored == null) {
+            val legacy = prefs.getString(LEGACY_KEY_ENCRYPTED_API_KEY, null)
+            if (legacy != null) {
+                // One-time migration from single-key storage to per-provider slot
+                prefs.edit()
+                    .putString(prefKeyFor(provider), legacy)
+                    .remove(LEGACY_KEY_ENCRYPTED_API_KEY)
+                    .apply()
+                _configuredProviders.value = computeConfiguredProviders()
+                stored = legacy
+            }
+        }
+        if (stored == null) return@withContext null
+
         val parts = stored.split(":", limit = 2)
         if (parts.size != 2) return@withContext null
 
@@ -67,10 +90,14 @@ class AiCryptoStorage @Inject constructor(
         }.getOrNull()
     }
 
-    suspend fun clearApiKey() = withContext(Dispatchers.IO) {
-        prefs.edit().remove(KEY_ENCRYPTED_API_KEY).apply()
-        _hasApiKey.value = false
+    suspend fun clearApiKey(provider: AiProvider) = withContext(Dispatchers.IO) {
+        prefs.edit()
+            .remove(prefKeyFor(provider))
+            .apply()
+        _configuredProviders.value = computeConfiguredProviders()
     }
+
+    private fun prefKeyFor(provider: AiProvider): String = "${KEY_PREFIX}${provider.key}"
 
     private fun getOrCreateSecretKey(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
@@ -96,6 +123,7 @@ class AiCryptoStorage @Inject constructor(
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val GCM_TAG_LENGTH_BITS = 128
         const val PREFS_NAME = "himma_ai_secure_prefs"
-        const val KEY_ENCRYPTED_API_KEY = "encrypted_api_key"
+        const val LEGACY_KEY_ENCRYPTED_API_KEY = "encrypted_api_key"
+        const val KEY_PREFIX = "encrypted_api_key_"
     }
 }

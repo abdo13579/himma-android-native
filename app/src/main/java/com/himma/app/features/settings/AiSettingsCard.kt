@@ -63,8 +63,8 @@ internal fun AiSettingsCard(
     onPermissionsChange: (AiPermissions) -> Unit,
 ) {
     val prefs = state.preferences
-    var apiKeyInput by remember { mutableStateOf("") }
-    var showKey by remember { mutableStateOf(false) }
+    var apiKeyInput by remember(prefs.aiProvider) { mutableStateOf("") }
+    var showKey by remember(prefs.aiProvider) { mutableStateOf(false) }
     var modelInput by rememberSaveable(prefs.aiProvider) { mutableStateOf(prefs.aiModelName) }
     var baseUrlInput by rememberSaveable(prefs.aiProvider) { mutableStateOf(prefs.aiCustomBaseUrl) }
 

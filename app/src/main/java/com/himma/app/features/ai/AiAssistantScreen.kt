@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -60,7 +61,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -90,10 +93,12 @@ fun AiAssistantScreen(
     var editingMessage by remember { mutableStateOf<AiChatMessage?>(null) }
     var showConversationsSheet by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    val clipboardManager = LocalClipboardManager.current
 
-    LaunchedEffect(state.messages.size, state.pendingConfirmation) {
-        if (state.messages.isNotEmpty()) {
-            listState.animateScrollToItem(state.messages.lastIndex)
+    LaunchedEffect(state.messages.size, state.pendingConfirmation, state.streamingText) {
+        if (state.messages.isNotEmpty() || state.streamingText != null) {
+            val targetIdx = (state.messages.size - 1).coerceAtLeast(0)
+            listState.animateScrollToItem(targetIdx)
         }
     }
 
@@ -177,7 +182,10 @@ fun AiAssistantScreen(
                 .weight(1f)
                 .fillMaxWidth(),
         ) {
-            if (!state.config.hasApiKey && state.messages.isEmpty()) {
+            if (!state.config.hasApiKey &&
+                !state.config.provider.allowsEmptyApiKey(state.config.customBaseUrl) &&
+                state.messages.isEmpty()
+            ) {
                 AiNotConfiguredCard(
                     onOpenSettings = onOpenSettings,
                     modifier = Modifier
@@ -213,6 +221,7 @@ fun AiAssistantScreen(
                                 inputText = message.content
                             },
                             onResend = { viewModel.resendMessage(message) },
+                            onCopy = { clipboardManager.setText(AnnotatedString(message.content)) },
                             onDelete = { viewModel.deleteMessage(message.id) },
                         )
                     }
@@ -228,21 +237,28 @@ fun AiAssistantScreen(
                     }
 
                     if (state.isSending) {
-                        item(key = "typing_indicator") {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.padding(vertical = 6.dp),
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                )
-                                Text(
-                                    text = stringResource(id = R.string.ai_thinking),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                        val streaming = state.streamingText
+                        if (!streaming.isNullOrEmpty()) {
+                            item(key = "streaming_bubble") {
+                                AiStreamingBubble(text = streaming)
+                            }
+                        } else {
+                            item(key = "typing_indicator") {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(vertical = 6.dp),
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                    Text(
+                                        text = stringResource(id = R.string.ai_thinking),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }
@@ -585,6 +601,7 @@ private fun AiMessageBubble(
     onOpenSettings: () -> Unit,
     onEdit: () -> Unit,
     onResend: () -> Unit,
+    onCopy: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val isUser = message.role == AiMessageRole.USER
@@ -625,10 +642,37 @@ private fun AiMessageBubble(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = message.content,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+                    if (isUser || message.isError) {
+                        SelectionContainer {
+                            Text(
+                                text = message.content,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    } else {
+                        SelectionContainer {
+                            AiMarkdownText(
+                                markdown = message.content,
+                                color = contentColor,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            IconButton(
+                                onClick = onCopy,
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = HimmaIcons.Rounded.ContentCopy,
+                                    contentDescription = stringResource(id = R.string.ai_msg_copy),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
                     if (message.actionsSummary.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             message.actionsSummary.forEach { action ->
@@ -690,6 +734,16 @@ private fun AiMessageBubble(
                         },
                     )
                 }
+                DropdownMenuItem(
+                    text = { Text(stringResource(id = R.string.ai_msg_copy)) },
+                    leadingIcon = {
+                        Icon(imageVector = HimmaIcons.Rounded.ContentCopy, contentDescription = null)
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onCopy()
+                    },
+                )
                 DropdownMenuItem(
                     text = {
                         Text(
@@ -772,6 +826,50 @@ private fun AiConfirmationCard(
                         .heightIn(min = 48.dp),
                 ) {
                     Text(stringResource(id = R.string.ai_confirm_delete))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiStreamingBubble(text: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Start,
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = RoundedCornerShape(
+                topStart = 18.dp,
+                topEnd = 18.dp,
+                bottomStart = 4.dp,
+                bottomEnd = 18.dp,
+            ),
+            modifier = Modifier.widthIn(max = 320.dp),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                AiMarkdownText(
+                    markdown = text,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(12.dp),
+                        strokeWidth = 1.5.dp,
+                    )
+                    Text(
+                        text = stringResource(id = R.string.ai_thinking),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }

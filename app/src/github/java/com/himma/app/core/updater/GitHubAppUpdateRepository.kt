@@ -1,6 +1,9 @@
 package com.himma.app.core.updater
 
 import android.content.Context
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.os.Build
 import com.himma.app.BuildConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
@@ -8,9 +11,14 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
@@ -91,11 +99,22 @@ class GitHubAppUpdateRepository @Inject constructor(
             )
         }
         var connection: HttpURLConnection? = null
+        var tempFile: File? = null
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) {
+                runCatching { connection?.disconnect() }
+            }
+        }
         try {
             val updateDir = File(context.cacheDir, "updates").apply { mkdirs() }
             val safeFileName = sanitizeApkFileName(fileName)
             pruneOldApks(updateDir, keepName = safeFileName)
             val targetFile = File(updateDir, safeFileName)
+            val tmp = File(updateDir, "$safeFileName.tmp")
+            tempFile = tmp
+            if (tmp.exists()) {
+                tmp.delete()
+            }
             if (targetFile.exists()) {
                 targetFile.delete()
             }
@@ -112,12 +131,15 @@ class GitHubAppUpdateRepository @Inject constructor(
             var downloadedBytes = 0L
 
             connection.inputStream.use { input ->
-                FileOutputStream(targetFile).use { output ->
+                FileOutputStream(tmp).use { output ->
                     val buffer = ByteArray(8192)
                     var read: Int
                     var lastReportedPercent = -1
 
-                    while (input.read(buffer).also { read = it } != -1) {
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        read = input.read(buffer)
+                        if (read == -1) break
                         output.write(buffer, 0, read)
                         downloadedBytes += read
 
@@ -136,12 +158,79 @@ class GitHubAppUpdateRepository @Inject constructor(
                 }
             }
 
+            currentCoroutineContext().ensureActive()
+            if (downloadedBytes <= 0L || (totalBytes > 0L && downloadedBytes != totalBytes)) {
+                tmp.delete()
+                return@withContext Result.failure(
+                    IOException("Incomplete APK download ($downloadedBytes / $totalBytes bytes)"),
+                )
+            }
+
+            if (!verifyApkPackageAndSignature(tmp)) {
+                tmp.delete()
+                return@withContext Result.failure(
+                    SecurityException("Downloaded APK failed package or signature verification"),
+                )
+            }
+
+            if (!tmp.renameTo(targetFile)) {
+                tmp.copyTo(targetFile, overwrite = true)
+                tmp.delete()
+            }
+
             Result.success(targetFile)
+        } catch (e: CancellationException) {
+            tempFile?.delete()
+            throw e
         } catch (e: Exception) {
+            tempFile?.delete()
             Result.failure(e)
         } finally {
+            cancelHandle?.dispose()
             connection?.disconnect()
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun verifyApkPackageAndSignature(apkFile: File): Boolean {
+        val pm = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+        val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, flags) ?: return false
+        if (archiveInfo.packageName != context.packageName) return false
+
+        val installedInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(
+                    context.packageName,
+                    PackageManager.PackageInfoFlags.of(flags.toLong()),
+                )
+            } else {
+                pm.getPackageInfo(context.packageName, flags)
+            }
+        }.getOrNull() ?: return false
+
+        val archiveHashes = extractSignatureHashes(archiveInfo)
+        val installedHashes = extractSignatureHashes(installedInfo)
+        return archiveHashes.isNotEmpty() && archiveHashes == installedHashes
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractSignatureHashes(info: PackageInfo): Set<String> {
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.signingInfo?.let { si ->
+                if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
+            }
+        } else {
+            info.signatures
+        }.orEmpty()
+        val md = MessageDigest.getInstance("SHA-256")
+        return signatures.map { sig ->
+            md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.toSet()
     }
 
     private fun openConnectionFollowingRedirects(initialUrl: String): HttpURLConnection {

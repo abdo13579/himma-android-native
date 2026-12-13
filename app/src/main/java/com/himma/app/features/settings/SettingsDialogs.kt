@@ -166,11 +166,7 @@ internal fun AppUpdateDialog(
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
-        onDismissRequest = {
-            if (downloadState !is UpdateDownloadState.Downloading) {
-                onDismiss()
-            }
-        },
+        onDismissRequest = onDismiss,
         icon = {
             Icon(
                 imageVector = HimmaIcons.Rounded.SystemUpdate,
@@ -289,10 +285,16 @@ internal fun AppUpdateDialog(
             }
         },
         dismissButton = {
-            if (downloadState !is UpdateDownloadState.Downloading) {
-                TextButton(onClick = onDismiss) {
-                    Text(stringResource(id = R.string.update_dialog_action_later))
-                }
+            TextButton(onClick = onDismiss) {
+                Text(
+                    stringResource(
+                        id = if (downloadState is UpdateDownloadState.Downloading) {
+                            R.string.dialog_cancel
+                        } else {
+                            R.string.update_dialog_action_later
+                        },
+                    ),
+                )
             }
         },
     )

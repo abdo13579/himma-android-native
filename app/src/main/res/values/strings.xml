@@ -421,6 +421,8 @@
     <string name="ai_stop">Stop Request</string>
     <string name="ai_msg_edit">Edit message</string>
     <string name="ai_msg_resend">Resend</string>
+    <string name="ai_msg_copy">Copy</string>
+    <string name="ai_msg_copied">Copied to clipboard</string>
     <string name="ai_msg_delete">Delete message</string>
     <string name="ai_editing_label">Editing message…</string>
     <string name="ai_stopped_notice">Request stopped.</string>
