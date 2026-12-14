@@ -33,6 +33,7 @@ import com.himma.app.domain.model.WeightUnit
 import com.himma.app.domain.model.WeightUnitMode
 import com.himma.app.domain.model.WorkoutMath
 import com.himma.app.domain.model.WorkoutSession
+import com.himma.app.domain.text.StackPlatesFormatter
 
 @Composable
 internal fun WorkoutDetailSheetContent(
@@ -94,9 +95,8 @@ internal fun WorkoutDetailSheetContent(
                         }
                         set.weightUnitMode == WeightUnitMode.STACK_PLATES -> {
                             val platesVal = set.weightKg ?: 0.0
-                            val platesStr = if (platesVal % 1.0 == 0.0) platesVal.toInt().toString() else platesVal.toString()
                             val r = set.reps?.toString() ?: "0"
-                            val platesLabel = stringResource(id = R.string.analytics_plates_suffix, platesStr)
+                            val platesLabel = StackPlatesFormatter.format(platesVal, isArabic)
                             "#${idx + 1}  •  $platesLabel × $r"
                         }
                         else -> {

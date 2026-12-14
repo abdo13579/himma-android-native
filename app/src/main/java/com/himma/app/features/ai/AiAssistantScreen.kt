@@ -62,12 +62,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -244,20 +246,28 @@ fun AiAssistantScreen(
                             }
                         } else {
                             item(key = "typing_indicator") {
+                                val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
                                 Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.padding(vertical = 6.dp),
+                                    horizontalArrangement = if (isRtl) Arrangement.End else Arrangement.Start,
                                 ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                    )
-                                    Text(
-                                        text = stringResource(id = R.string.ai_thinking),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                        )
+                                        Text(
+                                            text = stringResource(id = R.string.ai_thinking),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -605,6 +615,7 @@ private fun AiMessageBubble(
     onDelete: () -> Unit,
 ) {
     val isUser = message.role == AiMessageRole.USER
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     var menuExpanded by remember { mutableStateOf(false) }
     val containerColor = when {
         message.isError -> MaterialTheme.colorScheme.errorContainer
@@ -616,10 +627,17 @@ private fun AiMessageBubble(
         isUser -> MaterialTheme.colorScheme.onPrimaryContainer
         else -> MaterialTheme.colorScheme.onSurface
     }
+    // Keep user messages on the Right and AI messages on the Left in both Arabic (RTL) and English (LTR)
+    val bubbleArrangement = if (isUser) {
+        if (isRtl) Arrangement.Start else Arrangement.End
+    } else {
+        if (isRtl) Arrangement.End else Arrangement.Start
+    }
+    val sharpOnStart = isRtl == isUser
 
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
+        horizontalArrangement = bubbleArrangement,
     ) {
         Box {
             Surface(
@@ -628,8 +646,8 @@ private fun AiMessageBubble(
                 shape = RoundedCornerShape(
                     topStart = 18.dp,
                     topEnd = 18.dp,
-                    bottomStart = if (isUser) 18.dp else 4.dp,
-                    bottomEnd = if (isUser) 4.dp else 18.dp,
+                    bottomStart = if (sharpOnStart) 4.dp else 18.dp,
+                    bottomEnd = if (sharpOnStart) 18.dp else 4.dp,
                 ),
                 modifier = Modifier
                     .widthIn(max = 320.dp)
@@ -834,9 +852,10 @@ private fun AiConfirmationCard(
 
 @Composable
 private fun AiStreamingBubble(text: String) {
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.Start,
+        horizontalArrangement = if (isRtl) Arrangement.End else Arrangement.Start,
     ) {
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -844,8 +863,8 @@ private fun AiStreamingBubble(text: String) {
             shape = RoundedCornerShape(
                 topStart = 18.dp,
                 topEnd = 18.dp,
-                bottomStart = 4.dp,
-                bottomEnd = 18.dp,
+                bottomStart = if (isRtl) 18.dp else 4.dp,
+                bottomEnd = if (isRtl) 4.dp else 18.dp,
             ),
             modifier = Modifier.widthIn(max = 320.dp),
         ) {

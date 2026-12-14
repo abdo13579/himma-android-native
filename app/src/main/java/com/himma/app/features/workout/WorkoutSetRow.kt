@@ -33,10 +33,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.himma.app.R
 import com.himma.app.core.theme.HimmaIcons
@@ -47,6 +49,7 @@ import com.himma.app.domain.model.WeightUnit
 import com.himma.app.domain.model.WeightUnitMode
 import com.himma.app.domain.model.WorkoutMath
 import com.himma.app.domain.model.WorkoutSet
+import com.himma.app.domain.text.StackPlatesFormatter
 
 @Composable
 internal fun WorkoutSetRow(
@@ -142,12 +145,12 @@ internal fun WorkoutSetRow(
                 }
             } else if (previousHint?.weightUnitMode == WeightUnitMode.STACK_PLATES) {
                 if (previousHint.weightKg != null || previousHint.reps != null) {
-                    val prevPlates = previousHint.weightKg?.let { formatCleanNumber(it) } ?: "0"
+                    val isArabic = LocalLayoutDirection.current == LayoutDirection.Rtl
+                    val platesText = StackPlatesFormatter.format(previousHint.weightKg ?: 0.0, isArabic)
                     val prevReps = previousHint.reps?.toString() ?: "0"
                     stringResource(
-                        id = R.string.workout_previous_plates_hint,
-                        prevPlates,
-                        prevReps,
+                        id = R.string.workout_previous_hint,
+                        "$platesText × $prevReps",
                     )
                 } else {
                     stringResource(id = R.string.workout_previous_none)
